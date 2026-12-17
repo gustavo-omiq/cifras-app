@@ -28,7 +28,7 @@ function parseHash() {
 const S = {
   ...parseHash(),
   setlist: null, rev: 0, savedAt: 0,
-  live: { on: false, i: 0, line: 0, frac: 0 },
+  live: { on: false, i: 0, end: false, line: 0, frac: 0 },
   view: 'msg', cur: -1,
   follow: true,       // acompanhar o dono quando o ao vivo estiver ligado
   ended: false, offline: false, wsOpen: false,
@@ -49,6 +49,8 @@ function cleanSetlist(x) {
       key: String(s.key ?? ''), shapeKey: String(s.shapeKey ?? ''),
       capo: Math.max(0, Math.min(24, parseInt(s.capo) || 0)),
       note: String(s.note ?? ''), content: String(s.content ?? ''),
+      // parte 2 (opcionais: snapshot antigo não tem): vocalista da música e se já foi ensaiada
+      singer: String(s.singer ?? '').trim().slice(0, 60), done: s.done === true,
     })),
   };
 }
@@ -105,6 +107,7 @@ function applySetlist(sl, notify) {
     else { S.cur = i; renderSong(); jumpTo(topFor(a)); }
   }
   if (notify) toast('Setlist atualizado');
+  endUI(); // a próxima música (título, vocalista, tom) pode ter mudado
   if (S.live.on && S.follow) applyLive(true);
 }
 
@@ -126,20 +129,28 @@ function setView(v) {
   $('#msg').hidden = v !== 'msg';
   $('#listView').hidden = v !== 'list';
   $('#songView').hidden = v !== 'song';
-  liveUI(); netUI();
+  document.body.dataset.view = v;
+  liveUI(); netUI(); endUI();
 }
+const MIC = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>';
+const CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 function keyPills(s, cls = '') {
-  let h = s.key ? `<span class="pill acc ${cls}">Tom ${escHtml(s.key)}</span>` : '';
-  if (s.capo) h += ` <span class="pill ${cls}">Capo ${s.capo}${s.shapeKey && s.shapeKey !== s.key ? ` · forma ${escHtml(s.shapeKey)}` : ''}</span>`;
+  let h = s.singer ? `<span class="pill sing ${cls}" title="Vocalista">${MIC}<span class="sr">Vocalista: </span>${escHtml(s.singer)}</span> ` : '';
+  // o nome do tom fica fora da caixa alta da pill: "Dm" virava "DM" (parecia maior)
+  h += s.key ? `<span class="pill acc ${cls}">Tom <span class="kn">${escHtml(s.key)}</span></span>` : '';
+  if (s.capo) h += ` <span class="pill ${cls}">Capo ${s.capo}${s.shapeKey && s.shapeKey !== s.key ? ` · forma <span class="kn">${escHtml(s.shapeKey)}</span>` : ''}</span>`;
   return h;
 }
 function renderList() {
   const sl = S.setlist, n = sl.songs.length;
   $('#lname').textContent = sl.name;
+  const done = sl.songs.filter(s => s.done).length;
   $('#lcount').textContent = n === 1 ? '1 música' : `${n} músicas`;
-  $('#songs').innerHTML = n ? sl.songs.map((s, i) => `<li><button class="item" type="button" data-i="${i}">
-    <span class="num" aria-hidden="true">${i + 1}</span>
-    <span class="info"><span class="t">${escHtml(s.title)}</span>${s.artist ? `<span class="a">${escHtml(s.artist)}</span>` : ''}
+  $('#ldone').textContent = `${done}/${n} ensaiada${done === 1 ? '' : 's'}`;
+  $('#ldone').hidden = !done; // só aparece depois que o dono marcar alguma
+  $('#songs').innerHTML = n ? sl.songs.map((s, i) => `<li><button class="item${s.done ? ' done' : ''}" type="button" data-i="${i}">
+    <span class="num" aria-hidden="true">${i + 1}${s.done ? `<span class="ok">${CHECK}</span>` : ''}</span>
+    <span class="info"><span class="t">${escHtml(s.title)}${s.done ? '<span class="sr"> (ensaiada)</span>' : ''}</span>${s.artist ? `<span class="a">${escHtml(s.artist)}</span>` : ''}
     ${s.note ? `<span class="pnote">${escHtml(s.note)}</span>` : ''}</span>
     <span class="meta">${keyPills(s)}</span></button></li>`).join('')
     : '<li class="pnote">O setlist está vazio por enquanto.</li>';
@@ -265,9 +276,9 @@ function userTook() {
 /* ---------- ao vivo ---------- */
 function onLive(l) {
   const was = S.live.on;
-  S.live = { on: !!l?.on, i: Math.max(0, parseInt(l?.i) || 0), line: Math.max(0, parseInt(l?.line) || 0), frac: Math.min(1, Math.max(0, +l?.frac || 0)) };
+  S.live = { on: !!l?.on, i: Math.max(0, parseInt(l?.i) || 0), end: !!l?.end, line: Math.max(0, parseInt(l?.line) || 0), frac: Math.min(1, Math.max(0, +l?.frac || 0)) };
   if (S.live.on && !was) S.follow = true; // cada ao vivo novo começa seguindo
-  liveUI(); listLiveUI();
+  liveUI(); listLiveUI(); endUI();
   if (S.live.on && S.follow) applyLive(false);
 }
 function applyLive(forceJump) {
@@ -289,6 +300,36 @@ function liveUI() {
   fb.classList.toggle('ghost', S.follow);
   fb.setAttribute('aria-label', S.follow ? 'Parar de seguir o ao vivo' : 'Voltar a seguir o ao vivo');
 }
+/* "Fim · Próxima: …": o dono finalizou a música i. É só um aviso: aparece mesmo com o "Seguir"
+ * desligado e não mexe na rolagem. Some quando end volta a false, quando i muda ou no ×. */
+let endShown = '', endClosed = '';
+function endUI() {
+  const el = $('#endbar'), L = S.live, songs = S.setlist?.songs;
+  const on = L.on && L.end && !S.ended && S.view !== 'msg' && !!songs && L.i < songs.length;
+  const id = on ? L.i + ':' + songs[L.i].id : '';
+  if (endClosed && endClosed !== id) endClosed = ''; // outro "fim" (ou fim desfeito): o × não vale mais
+  const show = on && endClosed !== id;
+  if (!show) {
+    endShown = '';
+    el.hidden = true; document.body.classList.remove('ending');
+    return;
+  }
+  const nx = songs[L.i + 1];
+  const sub = nx ? [nx.singer, nx.key && 'Tom ' + nx.key].filter(Boolean).join(' · ') : '';
+  $('#endtxt').innerHTML = nx
+    ? `<span class="ek">Fim<span class="sr"> da música ${L.i + 1}</span> · Próxima</span>`
+      + `<span class="et">${L.i + 2}. ${escHtml(nx.title)}</span>`
+      + (sub ? `<span class="es">${nx.singer ? MIC : ''}${escHtml(sub)}</span>` : '')
+    : '<span class="et">Fim do setlist</span>';
+  if (endShown !== id) { // entrada nova: reinicia a animação
+    el.hidden = true; void el.offsetWidth; el.hidden = false;
+    endShown = id;
+  }
+  document.body.classList.add('ending');
+  document.body.style.setProperty('--endh', el.offsetHeight + 'px');
+}
+$('#endclose').addEventListener('click', () => { endClosed = endShown; endUI(); });
+
 $('#followBtn').addEventListener('click', () => {
   S.follow = !S.follow;
   if (S.follow) applyLive(true); else stopAnim();
@@ -396,6 +437,7 @@ $('#fplus').addEventListener('click', () => setFont(font + 1));
 let resizeT = 0;
 window.addEventListener('resize', () => {
   clearTimeout(resizeT);
+  endUI(); // a altura do aviso de fim muda com a largura
   resizeT = setTimeout(() => { if (S.view === 'song' && cols() !== lastCols) rerender(); }, 150);
 });
 document.addEventListener('visibilitychange', () => {

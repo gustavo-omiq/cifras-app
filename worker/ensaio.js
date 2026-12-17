@@ -18,7 +18,7 @@
  * Worker sempre o sobrescreve).
  *
  * Gravações: no plano free cada linha gravada no storage conta. Só vão pro storage o snapshot,
- * a rev, o hash do token e {on, i} quando MUDAM. line/frac (o dono manda várias por segundo)
+ * a rev, o hash do token e {on, i, end} quando MUDAM. line/frac (o dono manda várias por segundo)
  * ficam só em memória — e no anexo do socket do dono (serializeAttachment, que não é
  * storage), pra sobreviverem à hibernação do DO.
  *
@@ -77,7 +77,7 @@ export class Ensaio extends DurableObject {
 
   live() {
     const m = this.meta;
-    return { on: !!(m && m.on), i: m ? m.i : 0, line: this.pos.line, frac: this.pos.frac, ts: this.pos.ts };
+    return { on: !!(m && m.on), i: m ? m.i : 0, end: !!(m && m.end), line: this.pos.line, frac: this.pos.frac, ts: this.pos.ts };
   }
 
   /* --- RPC (chamado pelo Worker) --- */
@@ -85,7 +85,7 @@ export class Ensaio extends DurableObject {
   // null = o id já existe (colisão); o Worker sorteia outro
   async create(th, buf) {
     if (this.meta) return null;
-    this.meta = { rev: 1, th, on: false, i: 0 };
+    this.meta = { rev: 1, th, on: false, i: 0, end: false };
     this.pos = { line: 0, frac: 0, ts: 0 };
     await this.ctx.storage.put({ meta: this.meta, snap: buf });
     await this.ctx.storage.setAlarm(Date.now() + TTL_MS);
@@ -163,9 +163,11 @@ export class Ensaio extends DurableObject {
     const i = Number.isInteger(m.i) && m.i >= 0 && m.i < 10000 ? m.i : this.meta.i;
     const line = Number.isFinite(m.line) && m.line >= 0 ? Math.floor(m.line) : 0;
     const frac = Number.isFinite(m.frac) ? Math.min(1, Math.max(0, m.frac)) : 0;
-    // {on, i} vão pro storage só quando mudam; line/frac nunca
-    if (on !== this.meta.on || i !== this.meta.i) {
-      this.meta = { ...this.meta, on, i };
+    // end: o dono marcou a música i como finalizada (a banda vê "Fim — próxima: …")
+    const end = !!m.end;
+    // {on, i, end} vão pro storage só quando mudam; line/frac nunca
+    if (on !== this.meta.on || i !== this.meta.i || end !== !!this.meta.end) {
+      this.meta = { ...this.meta, on, i, end };
       await this.ctx.storage.put('meta', this.meta);
     }
     this.pos = { line, frac, ts: Date.now() };

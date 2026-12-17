@@ -687,6 +687,44 @@ input:focus, textarea:focus {
 #vhead #vLive { color: var(--danger); background: transparent; padding-left: 0; font-weight: 700; }
 #plsLive { white-space: nowrap; }
 #plsLive.on { background: var(--danger-bg); color: var(--danger-ink); }
+/* ---------- vocalistas e "ensaiada" ---------- */
+/* chip de tom salvo: "Ana · A" (sem caixa alta, que estragaria "Am"), com × pra apagar */
+.skchips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+.skchips:empty { display: none; }
+.skchip {
+  display: inline-flex; align-items: stretch; border: 1px solid var(--border);
+  border-radius: 99px; background: var(--surface); overflow: hidden;
+}
+.skchip button { min-height: 36px; padding: 0 12px; font-size: 13px; font-weight: 700; color: var(--text); }
+.skchip button.x { padding: 0 11px 0 6px; color: var(--muted); font-weight: 400; }
+.skchip.active { background: var(--accent); border-color: var(--accent); }
+.skchip.active button { color: var(--accent-ink); }
+.singerpick { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.singerpick .btn { justify-content: flex-start; }
+.singerpick .btn .k { margin-left: auto; font-weight: 600; opacity: .75; }
+.singerlist { display: flex; flex-direction: column; }
+.singerlist .srow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.singerlist .srow:last-child { border-bottom: none; }
+.singerlist .srow .nm { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* rótulo do vocalista na linha da playlist: toca e troca quem canta, sem abrir a cifra */
+.sglbl {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; max-width: 100%;
+  font-size: 12.5px; font-weight: 700; color: var(--muted);
+  border: 1px dashed var(--border); border-radius: 7px; padding: 2px 8px; min-height: 26px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.sglbl.on { color: var(--accent); background: var(--accent-soft); border: 1px solid transparent; }
+.songitem .info .meta { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: center; }
+/* ✓ de ensaiada: círculo vazio → verde preenchido */
+.donebtn { width: 36px !important; height: 36px !important; color: var(--border); }
+.donebtn svg { border: 2px solid currentColor; border-radius: 99px; padding: 2px; box-sizing: content-box; }
+.donebtn.on { color: var(--ok); }
+.donebtn.on svg { background: var(--ok); color: var(--surface); border-color: var(--ok); }
+.plitem.done .t { color: var(--muted); }
+#vFinish { white-space: nowrap; flex-shrink: 0; }
+#vFinish.on { background: var(--ok); color: var(--surface); }
+/* pílula de tom: sem caixa alta, senão "Cm" vira "CM" (que parece outro acorde) */
+.pill.key { text-transform: none; letter-spacing: .02em; }
 /* tom atual: fica sempre à vista no cabeçalho, sem abrir a engrenagem */
 #vhead #vKeyHead { display: inline-block; }
 #vhead #vKeyHead:empty { display: none; }
@@ -698,6 +736,12 @@ input:focus, textarea:focus {
   padding-right: max(14px, env(safe-area-inset-right, 0px));
 }
 #vnav .btn { min-height: 44px; }
+/* com o Finalizar na barra, o celular não comporta os rótulos: Anterior/Próxima viram só setas */
+@media (max-width: 560px) {
+  #vnav:has(#vFinish:not([style*="none"])) .lbl { display: none; }
+  #vnav:has(#vFinish:not([style*="none"])) #vPrev,
+  #vnav:has(#vFinish:not([style*="none"])) #vNext { min-width: 48px; justify-content: center; }
+}
 #vnav .pos { font-size: 13px; color: var(--muted); text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Modal (folha inferior) ---------- */
@@ -1074,12 +1118,13 @@ html, body { overflow-x: hidden; max-width: 100%; }
   </div>
   <div id="vscroll"><div id="vpre"></div></div>
   <div id="vnav" style="display:none">
-    <button class="btn sm subtle" id="vPrev">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Anterior
+    <button class="btn sm subtle" id="vPrev" aria-label="Anterior">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span class="lbl">Anterior</span>
     </button>
     <span class="pos" id="vPos"></span>
-    <button class="btn sm subtle" id="vNext">
-      Próxima<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    <button class="btn sm" id="vFinish" style="display:none" aria-pressed="false" title="Marca a música como ensaiada e avisa a banda que acabou">Finalizar</button>
+    <button class="btn sm subtle" id="vNext" aria-label="Próxima">
+      <span class="lbl">Próxima</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
     </button>
   </div>
 </div>
@@ -1188,6 +1233,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
       <button class="btn sm ghost" id="plDetailRen">Renomear</button>
       <button class="btn sm ghost" id="plDetailExport">Exportar</button>
       <button class="btn sm ghost" id="plDetailShare">Compartilhar ensaio</button>
+      <button class="btn sm ghost" id="plDetailClearDone">Limpar marcações de ensaiada</button>
       <button class="btn sm danger" id="plDetailDel">Excluir</button>
     </div>
     <div class="row" style="margin-top:14px">
@@ -1243,6 +1289,12 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
       </button>
     </div>
+    <div class="label">Tons por vocalista</div>
+    <div class="skchips" id="vSingers"></div>
+    <button class="btn sm subtle" id="vSingerSave">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+      Salvar tom atual para…
+    </button>
     <div class="label">Capotraste</div>
     <div class="row" style="align-items:center">
       <button class="btn sm subtle" id="vCapoToggle">Usar capotraste</button>
@@ -1275,6 +1327,19 @@ html, body { overflow-x: hidden; max-width: 100%; }
   </div>
 </div>
 
+<!-- escolher vocalista: salvar o tom na cifra, ou quem canta a música na playlist -->
+<div class="modal-bg" id="modalSinger">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalSingerT" style="max-width:420px">
+    <h3 id="modalSingerT">Vocalista</h3>
+    <p class="muted" id="singerPickSub"></p>
+    <div class="singerpick" id="singerPick"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn sm ghost" id="singerPickNew">+ Novo vocalista</button>
+      <button class="btn ghost" id="singerPickClose">Fechar</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-bg" id="modalChord">
   <div class="modal" role="dialog" aria-modal="true" aria-label="Diagrama do acorde" style="max-width:420px">
     <div id="chordBox"></div>
@@ -1295,6 +1360,16 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <button class="chip" data-t="dark">Escuro</button>
       </div>
       <p class="muted" style="margin-top:8px">No modo automático o tema segue o ajuste do aparelho — escuro é ideal para tocar em ambiente de pouca luz.</p>
+    </div>
+
+    <div class="card">
+      <h2>Vocalistas</h2>
+      <p class="muted" style="margin-bottom:8px">Quem canta na banda. Em cada cifra (engrenagem → Tons por vocalista) dá para salvar o tom de cada um; na playlist, escolha quem canta cada música e ela entra no tom dele.</p>
+      <div class="singerlist" id="singerList"></div>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="singerNew" placeholder="Nome do vocalista" maxlength="60" aria-label="Nome do novo vocalista" style="flex:1;width:auto">
+        <button class="btn sm" id="singerAdd">Adicionar</button>
+      </div>
     </div>
 
     <div class="card">
@@ -1437,6 +1512,7 @@ const I = {
   arrow: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   playlist: '<path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/>',
   heartFill: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" fill="currentColor"/>',
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
   pencil: '<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
 };
 
@@ -1462,7 +1538,7 @@ function timeAgo(ts) {
 }
 
 /* ------------------------- banco (IndexedDB) ------------------------- */
-const DB_NAME = 'cifras-db', DB_VER = 2;
+const DB_NAME = 'cifras-db', DB_VER = 3; // 3: store 'singers' (vocalistas)
 let _db = null, _dbOpening = null;
 
 /* Conexão preguiçosa: qualquer operação espera o banco abrir. O upgrade de
@@ -1479,6 +1555,7 @@ function openDB() {
       if (!db.objectStoreNames.contains('playlists')) db.createObjectStore('playlists', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
       if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'slug' });
+      if (!db.objectStoreNames.contains('singers')) db.createObjectStore('singers', { keyPath: 'id' });
     };
     rq.onblocked = () => toast('Atualizando o banco de dados — feche as outras abas/janelas do app', 8000);
     rq.onsuccess = () => {
@@ -1551,6 +1628,8 @@ const setSetting = (key, value) => dbPut('settings', { key, value });
 /* cache em memória */
 let SONGS = [];      // [{id,title,artist,artistSlug,songSlug,originalKey,capo,transpose,content,createdAt}]
 let PLAYLISTS = [];  // [{id,name,songIds:[],createdAt,updatedAt}]
+let SINGERS = [];    // [{id,name,createdAt,updatedAt}] — vocalistas (sincronizados como cifras/playlists)
+const singerById = id => id ? SINGERS.find(v => v.id === id) : undefined;
 
 /* Chave de ordenação pré-calculada (norm() é caro): fica em s._k NÃO enumerável, então não vai
  * pro IndexedDB (structured clone), pro JSON do sync/backup nem pro spread {...s}.
@@ -1570,6 +1649,7 @@ function songCmp(a, b) {
 async function reloadCache() {
   SONGS = (await dbAll('songs')).sort(songCmp);
   PLAYLISTS = (await dbAll('playlists')).sort((a,b) => norm(a.name).localeCompare(norm(b.name)));
+  await reloadSingers();
   buildGroups();
 }
 /* substitui/insere UMA cifra no cache mantendo a ordem (inserção ordenada) — evita reler a
@@ -1608,6 +1688,9 @@ function buildGroups() {
 /* só as playlists (store minúscula) — reloadCache() relê todas as cifras com conteúdo, e é lento */
 async function reloadPlaylists() {
   PLAYLISTS = (await dbAll('playlists')).sort((a,b) => norm(a.name).localeCompare(norm(b.name)));
+}
+async function reloadSingers() {
+  SINGERS = (await dbAll('singers')).sort((a, b) => norm(a.name).localeCompare(norm(b.name)));
 }
 const versionsOf = s => GROUPS.get(groupKey(s)) || [s];
 const primaryOf = s => versionsOf(s)[0];
@@ -2411,6 +2494,9 @@ $('#asBack').addEventListener('click', closeArtistScreen);
 /* ------------------------- visualizador ------------------------- */
 let vSongId = null;
 let vContext = null; // {playlistId, index} quando aberto por playlist
+/* fora de playlist, tocar no chip de um vocalista só muda o que está na tela (não regrava
+ * s.transpose): este é o vocalista "emprestado" da cifra aberta; zera ao abrir outra */
+let vSinger = null;
 let fontSize = 14;
 
 /* quebra de linha, HTML da cifra e âncora de posição: ver cifra-core.js */
@@ -2457,10 +2543,44 @@ function soundingKey(shapeKey, capo) {
   return capo ? transposeChord(shapeKey, capo, preferFlatFor(shapeKey, capo)) : shapeKey;
 }
 function finalKey(s) { return soundingKey(currentKey(s), capoFret(s)); }
-/* tom da música dentro de uma playlist: override em pl.keys[songId], senão o global */
-function plOffset(pl, s) {
-  return pl?.keys && s.id in pl.keys ? pl.keys[s.id] : (s.transpose || 0);
+/* ---- tons por vocalista ----
+ * s.singerKeys = { singerId: 'A' }: guarda o tom que SOA (o do rótulo, já com capo), não um
+ * deslocamento — versões da mesma música têm tons originais e capos diferentes, e o tom de
+ * quem canta é o mesmo em todas. O deslocamento é calculado na hora para cada versão. */
+const keyRoot = k => { const m = /^\s*([A-G])(#|b)?/.exec(k || ''); return m ? NOTE_IDX[m[1] + (m[2] || '')] : undefined; };
+/* tom salvo do vocalista: primeiro o desta versão, depois o de outra versão do grupo */
+function singerKeyFor(s, sid) {
+  if (!sid || !singerById(sid)) return null; // vocalista excluído: o tom órfão é ignorado
+  if (s.singerKeys?.[sid]) return s.singerKeys[sid];
+  for (const v of versionsOf(s)) if (v.singerKeys?.[sid]) return v.singerKeys[sid];
+  return null;
 }
+/* semitons a aplicar NESTA versão para soar no tom salvo. Compara só a raiz ('Am' salvo
+ * numa versão em 'C' vira 'A' com a qualidade da versão); escolhe o caminho mais curto
+ * (-5…+6). null quando a versão não tem tom original reconhecível. */
+function offsetToKey(s, key) {
+  const base = keyRoot(soundingKey(s.originalKey || '', capoFret(s))), to = keyRoot(key);
+  if (base === undefined || to === undefined) return null;
+  const d = ((to - base) % 12 + 12) % 12;
+  return d > 6 ? d - 12 : d;
+}
+/* Tom da música numa playlist, com a ORIGEM — regra única pra viewer, tela da playlist e
+ * snapshot do ensaio. Precedência: ajuste manual na playlist (pl.keys) > tom salvo do
+ * vocalista escolhido na playlist (pl.singers) > tom da música (s.transpose).
+ * src: 'pl' | 'singer' | 'song'; singerId: vocalista escolhido (mesmo se pl.keys venceu). */
+function plKeyInfo(pl, s) {
+  const sid = pl?.singers?.[s.id];
+  const singerId = sid && singerById(sid) ? sid : null;
+  if (pl?.keys && s.id in pl.keys) return { n: pl.keys[s.id], src: 'pl', singerId };
+  if (singerId) {
+    const k = singerKeyFor(s, singerId);
+    const n = k ? offsetToKey(s, k) : null;
+    if (n !== null) return { n, src: 'singer', singerId };
+  }
+  return { n: s.transpose || 0, src: 'song', singerId };
+}
+/* tom da música dentro de uma playlist (semitons sobre o original) */
+function plOffset(pl, s) { return plKeyInfo(pl, s).n; }
 function openViewer(songId, context) {
   const s = SONGS.find(x => x.id === songId);
   if (!s) return toast('Cifra não encontrada neste aparelho'); // playlist sincronizada pode apontar pra cifra que não veio
@@ -2468,7 +2588,7 @@ function openViewer(songId, context) {
     const pref = VERPREF[groupKey(s)];
     if (pref && pref !== songId && versionsOf(s).some(v => v.id === pref)) songId = pref;
   }
-  vSongId = songId; vContext = context || null;
+  vSongId = songId; vContext = context || null; vSinger = null;
   stopAutoScroll();
   $('#viewer').classList.add('open'); // antes de renderizar: a largura precisa existir p/ calcular a quebra
   renderViewer();
@@ -2524,13 +2644,17 @@ function renderViewer() {
     : '';
   $('#vTitle').textContent = vers.length > 1 ? baseTitle(s) : s.title;
   $('#vArtist').textContent = s.artist;
-  // aberto por playlist: o tom pode ter override próprio (pl.keys[songId])
+  // aberto por playlist: o tom segue a precedência de plKeyInfo (pl.keys > vocalista > música)
   const pl0 = vContext && PLAYLISTS.find(p => p.id === vContext.playlistId);
-  const n = pl0 ? plOffset(pl0, s) : (s.transpose || 0);
-  const plKeyed = !!(pl0?.keys && s.id in pl0.keys);
+  const info = viewerKeyInfo(s, pl0);
+  const n = info.n;
+  const plKeyed = info.src === 'pl';
+  const singer = singerById(info.singerId);
   const shapeKey = keyWithOffset(s, n);
   const capo = capoFret(s);
-  const keyLabel = soundingKey(shapeKey, capo) + (n ? ` (${n > 0 ? '+' : ''}${n})` : '') + (plKeyed ? ' · na playlist' : '');
+  const keyLabel = soundingKey(shapeKey, capo) + (n ? ` (${n > 0 ? '+' : ''}${n})` : '')
+    + (singer ? ` · ${singer.name}` : '') + (plKeyed ? ' · na playlist' : '');
+  renderSingerChips(s, info, soundingKey(shapeKey, capo));
   $('#vKey').textContent = keyLabel;
   const kh = $('#vKeyHead'); if (kh) kh.textContent = keyLabel; // tom no cabeçalho (elemento opcional)
   $('#vStageLabel').textContent = $('#viewer').classList.contains('stage') ? 'Sair do modo palco' : 'Entrar no modo palco';
@@ -2571,6 +2695,7 @@ function renderViewer() {
       $('#vPos').textContent = `${vContext.index + 1} / ${ids.length} — ${pl.name}`;
       $('#vPrev').disabled = vContext.index === 0;
       $('#vNext').disabled = vContext.index >= ids.length - 1;
+      liveFinishUi(pl);
     } else nav.style.display = 'none';
   } else nav.style.display = 'none';
   liveUi();
@@ -2588,7 +2713,10 @@ async function setTranspose(delta, reset) {
     renderViewer();
     await plPut(pl);
   } else {
-    s.transpose = reset ? 0 : Math.max(-11, Math.min(11, (s.transpose || 0) + delta));
+    // com um vocalista "emprestado" na tela, o ♯/♭ parte do tom que está sendo mostrado
+    const cur = viewerKeyInfo(s, null).n;
+    vSinger = null;
+    s.transpose = reset ? 0 : Math.max(-11, Math.min(11, cur + delta));
     s.updatedAt = now();
     renderViewer();
     await dbPut('songs', s);
@@ -2605,6 +2733,8 @@ $('#vVersions').addEventListener('click', async e => {
   let plChanged = false;
   if (pl?.keys && s.id in pl.keys && !(vSongId in pl.keys)) { pl.keys[vSongId] = pl.keys[s.id]; plChanged = true; }
   if (pl?.notes?.[s.id] && !pl.notes[vSongId]) { pl.notes[vSongId] = pl.notes[s.id]; plChanged = true; }
+  // o vocalista escolhido também: o tom dele é absoluto e é recalculado para a versão nova
+  if (pl?.singers?.[s.id] && !pl.singers[vSongId]) { pl.singers[vSongId] = pl.singers[s.id]; plChanged = true; }
   renderViewer(); // antes de gravar: resposta imediata
   $('#vscroll').scrollTop = 0;
   if (plChanged) await plPut(pl);
@@ -2613,6 +2743,139 @@ $('#vVersions').addEventListener('click', async e => {
 $('#vTransUp').addEventListener('click', () => setTranspose(1));
 $('#vTransDown').addEventListener('click', () => setTranspose(-1));
 $('#vTransReset').addEventListener('click', () => setTranspose(0, true));
+
+/* ---- tons por vocalista no visualizador ---- */
+/* tom da cifra aberta: na playlist, a regra de plKeyInfo; fora, o vocalista "emprestado"
+ * (vSinger) se tiver tom salvo, senão o tom da música */
+function viewerKeyInfo(s, pl) {
+  if (pl) return plKeyInfo(pl, s);
+  const k = vSinger && singerKeyFor(s, vSinger);
+  const n = k ? offsetToKey(s, k) : null;
+  return n !== null ? { n, src: 'singer', singerId: vSinger } : { n: s.transpose || 0, src: 'song', singerId: null };
+}
+const vPl = () => vContext && PLAYLISTS.find(p => p.id === vContext.playlistId);
+/* ids da música na playlist: a versão aberta e a entrada da playlist (diferem depois de
+ * trocar de versão no seletor) — a escolha de vocalista vale pras duas */
+function vEntryIds(pl) {
+  const entry = (vContext?.ids || pl.songIds)[vContext?.index];
+  return [...new Set([vSongId, entry].filter(Boolean))];
+}
+/* escolher o vocalista de uma música na playlist apaga o ajuste manual (pl.keys), pra
+ * valer o tom salvo dele; sid null = sem vocalista */
+function setPlSinger(pl, songId, sid) {
+  pl.singers = pl.singers || {};
+  if (sid) pl.singers[songId] = sid; else delete pl.singers[songId];
+  if (pl.keys) delete pl.keys[songId];
+}
+function renderSingerChips(s, info) {
+  const box = $('#vSingers'); if (!box) return;
+  const list = SINGERS.map(v => ({ v, k: singerKeyFor(s, v.id) })).filter(x => x.k);
+  box.innerHTML = list.map(({ v, k }) => {
+    const on = info.singerId === v.id;
+    return `<span class="skchip${on ? ' active' : ''}"><button type="button" data-sk="${escHtml(v.id)}" aria-pressed="${on}" title="${on ? 'Tom em uso' : 'Usar o tom de ' + escHtml(v.name)}">${escHtml(v.name)} · ${escHtml(k)}</button>`
+      + `<button type="button" class="x" data-skdel="${escHtml(v.id)}" aria-label="Apagar o tom salvo de ${escHtml(v.name)}">×</button></span>`;
+  }).join('');
+}
+$('#vSingers').addEventListener('click', async e => {
+  const s = vSong(); if (!s) return;
+  const del = e.target.closest('[data-skdel]');
+  if (del) {
+    const v = singerById(del.dataset.skdel); if (!v) return;
+    if (!confirm(`Apagar o tom salvo de ${v.name} nesta música?`)) return;
+    // o tom vale pro grupo de versões (a leitura cai nas outras versões): apaga de todas
+    const changed = versionsOf(s).filter(x => x.singerKeys?.[v.id]);
+    for (const x of changed) { delete x.singerKeys[v.id]; x.updatedAt = now(); }
+    if (vSinger === v.id) vSinger = null;
+    renderViewer();
+    for (const x of changed) await dbPut('songs', x);
+    return;
+  }
+  const b = e.target.closest('[data-sk]'); if (!b) return;
+  const sid = b.dataset.sk;
+  const pl = vPl();
+  if (pl) {
+    // tocar no vocalista que já está valendo desmarca; com ajuste manual por cima, reaplica o tom dele
+    const cur = plKeyInfo(pl, s);
+    const off = cur.singerId === sid && cur.src === 'singer';
+    for (const id of vEntryIds(pl)) setPlSinger(pl, id, off ? null : sid);
+    renderViewer();
+    await plPut(pl);
+  } else {
+    vSinger = vSinger === sid ? null : sid; // fora de playlist só muda a tela: s.transpose fica
+    renderViewer();
+  }
+});
+/* grava, na versão aberta, o tom que está soando agora para o vocalista */
+async function saveSingerKey(sid) {
+  const s = vSong(); const v = singerById(sid); if (!s || !v) return;
+  const pl = vPl();
+  const key = soundingKey(keyWithOffset(s, viewerKeyInfo(s, pl).n), capoFret(s));
+  // um tom só por vocalista no grupo de versões: o antigo de outra versão sairia na frente
+  // nas versões sem tom próprio e o usuário veria um tom que já trocou
+  const changed = versionsOf(s).filter(x => x !== s && x.singerKeys?.[sid]);
+  for (const x of changed) { delete x.singerKeys[sid]; x.updatedAt = now(); }
+  (s.singerKeys = s.singerKeys || {})[sid] = key;
+  s.updatedAt = now(); changed.push(s);
+  // na playlist, se ninguém (ou ele mesmo) canta esta música, ele passa a ser o escolhido
+  let plChanged = false;
+  if (pl) {
+    const cur = plKeyInfo(pl, s).singerId;
+    if (!cur || cur === sid) { for (const id of vEntryIds(pl)) setPlSinger(pl, id, sid); plChanged = true; }
+  } else vSinger = sid;
+  renderViewer();
+  toast(`Tom ${key} salvo para ${v.name}`, 2000);
+  for (const x of changed) await dbPut('songs', x);
+  if (plChanged) await plPut(pl);
+}
+$('#vSingerSave').addEventListener('click', () => {
+  const s = vSong(); if (!s) return;
+  const key = soundingKey(keyWithOffset(s, viewerKeyInfo(s, vPl()).n), capoFret(s));
+  openSingerPicker({
+    title: `Salvar o tom ${key} para…`,
+    sub: 'O tom que está soando agora (com o capotraste) fica salvo para o vocalista nesta música.',
+    detail: v => singerKeyFor(s, v.id) || '',
+    onPick: sid => saveSingerKey(sid),
+  });
+});
+
+/* seletor de vocalista (folha genérica): lista os cadastrados, "Sem vocalista" opcional
+ * e atalho pra cadastrar um novo na hora */
+let SPICK = null;
+function openSingerPicker(opts) {
+  SPICK = opts;
+  renderSingerPicker();
+  $('#modalSinger').classList.add('open');
+}
+function renderSingerPicker() {
+  const o = SPICK; if (!o) return;
+  $('#modalSingerT').textContent = o.title;
+  $('#singerPickSub').textContent = o.sub || '';
+  const box = $('#singerPick');
+  box.innerHTML = SINGERS.length ? '' : '<p class="muted">Nenhum vocalista cadastrado ainda — crie o primeiro abaixo.</p>';
+  const add = (label, sid, cls, detail) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn sm ' + cls;
+    b.innerHTML = label + (detail ? `<span class="k">${escHtml(detail)}</span>` : '');
+    b.addEventListener('click', () => singerPicked(sid));
+    box.appendChild(b);
+  };
+  for (const v of SINGERS) add(svg(I.mic, 15) + escHtml(v.name), v.id, o.current === v.id ? 'subtle' : 'ghost', o.detail?.(v));
+  if (o.allowNone && o.current) add('Sem vocalista', null, 'ghost', o.noneDetail || '');
+}
+async function singerPicked(sid) {
+  const o = SPICK; if (!o) return;
+  SPICK = null;
+  $('#modalSinger').classList.remove('open');
+  await o.onPick(sid);
+}
+$('#singerPickClose').addEventListener('click', () => { SPICK = null; $('#modalSinger').classList.remove('open'); });
+$('#singerPickNew').addEventListener('click', async () => {
+  const name = prompt('Nome do vocalista:');
+  if (!name?.trim()) return;
+  const v = await addSinger(name);
+  if (v) await singerPicked(v.id);
+});
 /* capotraste é da música (não da playlist): muda onde ela soa, em todo lugar */
 async function saveCapo(c) {
   const s = vSong(); if (!s) return;
@@ -3046,7 +3309,10 @@ function renderPlScreen() {
   const ids = plsSortedIds(pl);
   const faltando = pl.songIds.length - ids.length;
   $('#plDetailName').textContent = pl.name;
-  $('#plDetailCount').textContent = `${ids.length} música${ids.length === 1 ? '' : 's'}`;
+  // "3/8 ensaiadas": só as que existem aqui (o ✓ de uma música ausente não conta)
+  const feitas = ids.filter(id => pl.done?.[id]).length;
+  $('#plDetailCount').textContent = `${ids.length} música${ids.length === 1 ? '' : 's'}`
+    + (feitas ? ` · ${feitas}/${ids.length} ensaiada${ids.length === 1 ? '' : 's'}` : '');
   $('#plDetailPlay').disabled = !ids.length;
   liveUi();
   $$('#plsSortChips .chip').forEach(c => c.classList.toggle('active', c.dataset.sort === plsSort));
@@ -3069,22 +3335,66 @@ function renderPlScreen() {
   }
 }
 function plsKeyPill(pl, s) {
-  const keyed = !!(pl.keys && s.id in pl.keys);
-  return `<span class="pill${keyed ? ' acc' : ''}"${keyed ? ' title="Tom desta playlist"' : ''}>${escHtml(soundingKey(keyWithOffset(s, plOffset(pl, s)), capoFret(s)))}</span>`;
+  const keyed = plKeyInfo(pl, s).src !== 'song'; // tom próprio da playlist (manual ou do vocalista)
+  return `<span class="pill key${keyed ? ' acc' : ''}"${keyed ? ' title="Tom desta playlist"' : ''}>${escHtml(soundingKey(keyWithOffset(s, plOffset(pl, s)), capoFret(s)))}</span>`;
+}
+/* rótulo do vocalista da música ("Ana · A"); toca e abre a lista pra trocar. Sem vocalistas
+ * cadastrados e sem escolha, não aparece (não polui a playlist de quem não usa) */
+function plsSingerLbl(pl, s) {
+  const info = plKeyInfo(pl, s);
+  const v = singerById(info.singerId);
+  if (!v && !SINGERS.length) return '';
+  const key = soundingKey(keyWithOffset(s, info.n), capoFret(s));
+  return `<button type="button" class="sglbl${v ? ' on' : ''}" data-singer="1" aria-label="${v ? `Vocalista: ${escHtml(v.name)}, tom ${escHtml(key)}. Trocar` : 'Escolher vocalista'}">${svg(I.mic, 13)}${v ? `${escHtml(v.name)} · ${escHtml(key)}` : 'Vocalista'}</button>`;
+}
+const plsDoneBtn = (pl, s) => {
+  const on = !!pl.done?.[s.id];
+  return `<button type="button" class="iconbtn donebtn${on ? ' on' : ''}" data-done="1" aria-pressed="${on}" title="${on ? 'Ensaiada — toque para desmarcar' : 'Marcar como ensaiada'}" aria-label="Ensaiada">${svg(I.check, 14)}</button>`;
+};
+/* quem canta a música nesta playlist: escolha rápida, sem abrir a cifra */
+function plsPickSinger(plId, s) {
+  const pl = PLAYLISTS.find(p => p.id === plId); if (!pl) return;
+  openSingerPicker({
+    title: `Quem canta "${s.title}"?`,
+    sub: 'A música entra no tom salvo do vocalista (se ele tiver um nesta cifra).',
+    current: plKeyInfo(pl, s).singerId,
+    allowNone: true,
+    detail: v => singerKeyFor(s, v.id) || 'sem tom salvo',
+    onPick: sid => mutatePlaylist(plId, p => setPlSinger(p, s.id, sid)),
+  });
+}
+/* ✓ de ensaiada (fora do ao vivo também). Desmarcar a música que acabou de ser finalizada
+ * no ao vivo tira o aviso de fim da tela da banda */
+async function plsToggleDone(plId, sid) {
+  let on = false;
+  await mutatePlaylist(plId, p => {
+    p.done = p.done || {};
+    if (p.done[sid]) delete p.done[sid]; else { p.done[sid] = now(); on = true; }
+  });
+  if (!on && LIVE.plId === plId && LIVE.end) liveEndOff();
+}
+/* clique dentro da linha/card: vocalista e ✓ não abrem a cifra */
+function plsInnerClick(e, plId, s) {
+  if (e.target.closest('[data-singer]')) { e.stopPropagation(); plsPickSinger(plId, s); return true; }
+  if (e.target.closest('[data-done]')) { e.stopPropagation(); plsToggleDone(plId, s.id); return true; }
+  return false;
 }
 function plsCard(pl, s, ids, i) {
   const note = pl.notes?.[s.id] || '';
   const el = document.createElement('div');
-  el.className = 'songcard';
+  el.className = 'songcard' + (pl.done?.[s.id] ? ' done' : '');
+  const plId = pl.id;
   el.innerHTML = `${avatarHtml(s.artistSlug)}
     <h4>${escHtml(s.title)}</h4>
     <div class="art">${escHtml(s.artist)}</div>
     ${note ? `<span class="pnote">${escHtml(note)}</span>` : ''}
+    ${plsSingerLbl(pl, s)}
     <div class="foot">
       ${plsKeyPill(pl, s)}
       ${s.favorite ? `<span class="fav">${svg(I.heartFill, 14)}</span>` : ''}
+      ${plsDoneBtn(pl, s)}
     </div>`;
-  activate(el, () => openFromPls(pl.id, ids, i));
+  activate(el, e => { if (!plsInnerClick(e, plId, s)) openFromPls(plId, ids, i); });
   return el;
 }
 function plsRow(pl, s, ids, i) {
@@ -3092,7 +3402,7 @@ function plsRow(pl, s, ids, i) {
   const manual = plsSort === 'manual';
   const plId = pl.id; // os handlers resolvem a playlist pelo id, nunca por este objeto
   const item = document.createElement('div');
-  item.className = 'songitem plitem';
+  item.className = 'songitem plitem' + (pl.done?.[s.id] ? ' done' : '');
   item.dataset.sid = s.id;
   item.innerHTML = `${manual ? `<button class="iconbtn draghandle" data-drag aria-label="Arrastar para reordenar">${svg(I.grip, 16)}</button>` : ''}
     ${avatarHtml(s.artistSlug)}
@@ -3100,14 +3410,17 @@ function plsRow(pl, s, ids, i) {
       <div class="t">${escHtml(s.title)}</div>
       <div class="a">${escHtml(s.artist)}</div>
       ${note ? `<span class="pnote">${escHtml(note)}</span>` : ''}
+      ${plsSingerLbl(pl, s)}
     </div>
     ${plsKeyPill(pl, s)}
+    ${plsDoneBtn(pl, s)}
     <button class="iconbtn" data-note="1" style="width:36px;height:36px${note ? ';color:var(--accent)' : ''}" title="Nota (capo, tom, deixa…)" aria-label="Nota da música nesta playlist">${svg(I.pencil, 15)}</button>
     <button class="iconbtn" data-rm="1" style="color:var(--danger);width:36px;height:36px" aria-label="Remover da playlist">${svg(I.x, 16)}</button>`;
   if (manual) plsAttachDrag(item, plId);
   activate(item, async e => {
     if (e.target.closest('[data-drag]')) return; // tocar/soltar a alça não abre a cifra
 
+    if (plsInnerClick(e, plId, s)) return;
     const rm = e.target.closest('[data-rm]');
     const nt = e.target.closest('[data-note]');
     if (rm) { e.stopPropagation(); removePlSong(plId, s.id, item); return; }
@@ -3165,6 +3478,18 @@ $('#plDetailExport').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000); // revogar na hora cancela o download em alguns navegadores
   $('#modalPlMenu').classList.remove('open');
   toast('Playlist exportada — envie o arquivo para quem quiser importar');
+});
+/* começa o próximo ensaio do zero: tira todos os ✓ (sincroniza e chega à banda) */
+$('#plDetailClearDone').addEventListener('click', async () => {
+  const id = plDetailId;
+  const pl = PLAYLISTS.find(p => p.id === id); if (!pl) return;
+  const n = Object.keys(pl.done || {}).length;
+  $('#modalPlMenu').classList.remove('open');
+  if (!n) return toast('Nenhuma música marcada como ensaiada');
+  if (!confirm(`Limpar as marcações de ensaiada de "${pl.name}"? (${n} ${n === 1 ? 'música' : 'músicas'})`)) return;
+  await mutatePlaylist(id, p => { delete p.done; });
+  if (LIVE.plId === id && LIVE.end) liveEndOff();
+  toast('Marcações limpas');
 });
 $('#plDetailDel').addEventListener('click', async () => {
   const pl = PLAYLISTS.find(p => p.id === plDetailId); if (!pl) return;
@@ -3254,8 +3579,10 @@ async function removePlSong(plId, songId, row) {
     const i = pl.songIds.indexOf(songId);
     if (i < 0) return false; // já tinha saído
     pl.songIds.splice(i, 1);
-    if (pl.keys) delete pl.keys[songId];   // limpa o tom e a nota da música removida
+    if (pl.keys) delete pl.keys[songId];   // limpa o tom, a nota, o vocalista e o ✓ da música removida
     if (pl.notes) delete pl.notes[songId];
+    if (pl.singers) delete pl.singers[songId];
+    if (pl.done) delete pl.done[songId];
   });
 }
 /* adicionar à playlist (do visualizador) */
@@ -3663,7 +3990,68 @@ async function renderOfflineStatus() {
   }
 }
 
+/* ---- vocalistas (Ajustes) ---- */
+/* cadastra (ou devolve o existente com o mesmo nome: dois "Ana" só confundiriam a escolha) */
+async function addSinger(name) {
+  name = (name || '').trim().slice(0, 60);
+  if (!name) return null;
+  const same = SINGERS.find(v => norm(v.name) === norm(name));
+  if (same) return same;
+  const v = { id: uid(), name, createdAt: now(), updatedAt: now() };
+  await dbPut('singers', v);
+  await reloadSingers();
+  singersChanged();
+  return v;
+}
+/* vocalistas mudaram (aqui ou por sync): redesenha o que mostra nomes */
+function singersChanged() {
+  if ($('#modalSettings').classList.contains('open')) renderSingerSettings();
+  if (SPICK) renderSingerPicker();
+  if (vSongId) renderViewer();
+  if (plDetailId) renderPlScreen();
+}
+function renderSingerSettings() {
+  const box = $('#singerList');
+  box.innerHTML = SINGERS.length ? '' : '<p class="muted">Nenhum vocalista cadastrado.</p>';
+  for (const v of SINGERS) {
+    const row = document.createElement('div');
+    row.className = 'srow';
+    row.innerHTML = `${svg(I.mic, 16)}<span class="nm">${escHtml(v.name)}</span>
+      <button class="btn sm ghost" data-ren>Renomear</button>
+      <button class="btn sm danger" data-del>Excluir</button>`;
+    const id = v.id; // os handlers resolvem pelo id: o objeto pode ter sido trocado pelo sync
+    row.querySelector('[data-ren]').addEventListener('click', async () => {
+      const cur = singerById(id); if (!cur) return;
+      const name = prompt('Novo nome:', cur.name);
+      if (!name?.trim() || name.trim() === cur.name) return;
+      cur.name = name.trim().slice(0, 60); cur.updatedAt = now();
+      await dbPut('singers', cur);
+      await reloadSingers();
+      singersChanged();
+    });
+    row.querySelector('[data-del]').addEventListener('click', async () => {
+      const cur = singerById(id); if (!cur) return;
+      if (!confirm(`Excluir o vocalista "${cur.name}"?\n\nOs tons salvos para ele deixam de aparecer, e as músicas em que ele foi escolhido voltam ao tom normal.`)) return;
+      // tons salvos e escolhas nas playlists ficam órfãos e são ignorados (não reescreve a biblioteca)
+      await addTombstone(id);
+      await dbDel('singers', id);
+      if (vSinger === id) vSinger = null;
+      await reloadSingers();
+      singersChanged();
+    });
+    box.appendChild(row);
+  }
+}
+$('#singerAdd').addEventListener('click', async () => {
+  const inp = $('#singerNew');
+  if (!inp.value.trim()) return toast('Digite o nome do vocalista');
+  await addSinger(inp.value);
+  inp.value = '';
+});
+$('#singerNew').addEventListener('keydown', e => { if (e.key === 'Enter') $('#singerAdd').click(); });
+
 $('#settingsBtn').addEventListener('click', () => {
+  renderSingerSettings();
   renderStorageInfo();
   renderOfflineStatus();
   $('#syncUrl').value = SYNC.url;
@@ -3715,7 +4103,7 @@ $('#exportBtn').addEventListener('click', async () => {
   // Blob montado por partes: JSON.stringify da biblioteca inteira numa string só estourava memória
   const parts = [`{"app":"cifras-app","version":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"songs":[`];
   SONGS.forEach((s, i) => parts.push((i ? ',' : '') + JSON.stringify(s)));
-  parts.push('],"playlists":', JSON.stringify(PLAYLISTS), '}');
+  parts.push('],"playlists":', JSON.stringify(PLAYLISTS), ',"singers":', JSON.stringify(SINGERS), '}');
   const blob = new Blob(parts, { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -3747,6 +4135,12 @@ function sanitizeSong(raw) {
   if (isStr(raw.versionSlug) && raw.versionSlug) { s.versionSlug = raw.versionSlug; s.versionName = isStr(raw.versionName) && raw.versionName ? raw.versionName : raw.versionSlug; }
   if (raw.hideTabs) s.hideTabs = true;
   if (numOr(raw.edited, 0)) s.edited = raw.edited;
+  // tons por vocalista: { singerId: 'A' } — só tons com cara de tom (raiz A–G)
+  if (raw.singerKeys && typeof raw.singerKeys === 'object') {
+    for (const [id, k] of Object.entries(raw.singerKeys)) {
+      if (isStr(k) && k.length <= 12 && keyRoot(k) !== undefined && id.length <= 200) (s.singerKeys = s.singerKeys || {})[id] = k;
+    }
+  }
   return s;
 }
 function sanitizePlaylist(raw) {
@@ -3766,7 +4160,20 @@ function sanitizePlaylist(raw) {
     p.notes = {};
     for (const [id, t] of Object.entries(raw.notes)) if (isStr(t) && t) p.notes[id] = t.slice(0, 500);
   }
+  if (raw.singers && typeof raw.singers === 'object') { // songId → singerId
+    p.singers = {};
+    for (const [id, v] of Object.entries(raw.singers)) if (isStr(v) && v && v.length <= 200) p.singers[id] = v;
+  }
+  if (raw.done && typeof raw.done === 'object') { // songId → quando foi marcada como ensaiada
+    p.done = {};
+    for (const [id, ts] of Object.entries(raw.done)) if (numOr(ts, 0) > 0) p.done[id] = ts;
+  }
   return p;
+}
+function sanitizeSinger(raw) {
+  if (!raw || typeof raw !== 'object' || !isStr(raw.id) || !raw.id || raw.id.length > 200) return null;
+  if (!isStr(raw.name) || !raw.name.trim()) return null;
+  return { id: raw.id, name: raw.name.trim().slice(0, 60), createdAt: numOr(raw.createdAt, 0) || now(), updatedAt: numOr(raw.updatedAt, 0) };
 }
 /* importa um arquivo do app (backup completo ou playlist exportada) — mescla por id.
  * Tudo que entra recebe updatedAt = agora e perde a lápide: restaurar é uma decisão do usuário
@@ -3799,7 +4206,7 @@ async function importBackupData(data, onProgress) {
     if (!p) { bad++; continue; }
     if (idMap.size) {
       p.songIds = [...new Set(p.songIds.map(id => idMap.get(id) || id))];
-      for (const f of ['keys', 'notes']) if (p[f]) for (const [id, v] of Object.entries(p[f])) {
+      for (const f of ['keys', 'notes', 'singers', 'done']) if (p[f]) for (const [id, v] of Object.entries(p[f])) {
         const to = idMap.get(id); if (to) { delete p[f][id]; p[f][to] = v; }
       }
     }
@@ -3807,15 +4214,26 @@ async function importBackupData(data, onProgress) {
     delete TOMBS[p.id];
     pls.push(p);
   }
+  const singers = [];
+  for (const raw of (Array.isArray(data.singers) ? data.singers : [])) {
+    const v = sanitizeSinger(raw);
+    if (!v) { bad++; continue; }
+    v.updatedAt = ts;
+    delete TOMBS[v.id];
+    singers.push(v);
+  }
   await dbPutMany('songs', songs, onProgress);
   await dbPutMany('playlists', pls);
+  await dbPutMany('singers', singers);
   await setSetting('tombstones', TOMBS);
   await reloadCache();
   rerenderLists();
-  return { songs: songs.length, playlists: pls.length, bad, reused: idMap.size };
+  singersChanged();
+  return { songs: songs.length, playlists: pls.length, singers: singers.length, bad, reused: idMap.size };
 }
 const backupResultText = r => `${r.songs} ${plural(r.songs, 'cifra', 'cifras')}`
   + (r.playlists ? `, ${r.playlists} ${plural(r.playlists, 'playlist', 'playlists')}` : '')
+  + (r.singers ? `, ${r.singers} ${plural(r.singers, 'vocalista', 'vocalistas')}` : '')
   + (r.reused ? ` (${r.reused} já ${plural(r.reused, 'existia', 'existiam')})` : '')
   + (r.bad ? ` — ${r.bad} ${plural(r.bad, 'registro inválido descartado', 'registros inválidos descartados')}` : '');
 const backupProgress = (i, n) => { const el = $('#storageInfo'); if (el) el.textContent = `Restaurando… ${i}/${n}`; };
@@ -3969,7 +4387,7 @@ let syncBusy = false, syncTimer = null;
 let dirtyGen = 0;
 
 function markDirty(store) {
-  if (store !== 'songs' && store !== 'playlists') return;
+  if (store !== 'songs' && store !== 'playlists' && store !== 'singers') return;
   ensaioSchedule(); // playlist/cifra compartilhada pode ter mudado: republica (com espera)
   dirtyGen++;
   if (!SYNC.dirty) { SYNC.dirty = true; setSetting('sync', SYNC); }
@@ -3990,8 +4408,11 @@ function genSyncKey() {
   const g = i => Array.from(rnd.slice(i, i + 4), b => abc[b % abc.length]).join('');
   return `CIFRAS-${g(0)}-${g(4)}-${g(8)}-${g(12)}`;
 }
-/* mescla local + remoto: updatedAt mais novo vence; tombstones removem */
-function mergeLibraries(localSongs, localPls, remote) {
+/* mescla local + remoto: updatedAt mais novo vence; tombstones removem.
+ * Vocalistas vão junto, do mesmo jeito. Payload sem `singers` (aparelho com versão antiga do
+ * app, que regrava o servidor sem eles) conta como lista vazia: os daqui sobrevivem e voltam
+ * ao servidor no próximo envio — só lápide apaga vocalista. */
+function mergeLibraries(localSongs, localPls, remote, localSingers = SINGERS) {
   const r = remote || { songs: [], playlists: [], tombstones: {} };
   const tombs = { ...(r.tombstones || {}) };
   for (const [id, ts] of Object.entries(TOMBS)) tombs[id] = Math.max(ts, tombs[id] || 0);
@@ -4008,7 +4429,9 @@ function mergeLibraries(localSongs, localPls, remote) {
     }
     return [...map.values()].filter(it => !(tombs[it.id] && tombs[it.id] >= stamp(it)));
   };
-  return { songs: mergeArr(localSongs, r.songs), playlists: mergeArr(localPls, r.playlists), tombstones: tombs };
+  const remSingers = (Array.isArray(r.singers) ? r.singers : []).filter(v => v && isStr(v.id) && v.id && isStr(v.name));
+  return { songs: mergeArr(localSongs, r.songs), playlists: mergeArr(localPls, r.playlists),
+    singers: mergeArr(localSingers, remSingers), tombstones: tombs };
 }
 /* Grava o resultado da mesclagem localmente, em duas transações (dbWriteRaw não marca sujo).
  * Só grava o que mudou — reescrever a biblioteca inteira a cada sincronização custava
@@ -4029,10 +4452,18 @@ async function applyMerged(merged) {
   await dbWriteRaw('playlists',
     merged.playlists.filter(p => fresh(locP.get(p.id), p)),
     PLAYLISTS.filter(p => !keepP.has(p.id) && merged.tombstones[p.id]).map(p => p.id));
+  if (merged.singers) { // mesclagem antiga (sem o campo) não mexe nos vocalistas
+    const locV = new Map(SINGERS.map(v => [v.id, v]));
+    const keepV = new Set(merged.singers.map(v => v.id));
+    await dbWriteRaw('singers',
+      merged.singers.filter(v => fresh(locV.get(v.id), v)),
+      SINGERS.filter(v => !keepV.has(v.id) && merged.tombstones[v.id]).map(v => v.id));
+  }
   TOMBS = merged.tombstones;
   await setSetting('tombstones', TOMBS);
   await reloadCache();
   rerenderLists();
+  singersChanged(); // nomes de vocalista na cifra aberta, nos Ajustes e no seletor
   ensaioSchedule(); // o que veio de outro aparelho também chega à banda
 }
 function setSyncStatus(txt) {
@@ -4066,9 +4497,12 @@ async function readSyncBody(res, fallbackRev) {
 }
 /* Assinatura barata da biblioteca: comparar serializando tudo custava dezenas de MB
  * de string a cada sincronização (travava o aparelho com biblioteca grande). */
-const libSig = (songs, pls) => songs.length + ':' + pls.length + ':'
+const libSig = (songs, pls, singers) => songs.length + ':' + pls.length + ':'
   + songs.reduce((a, s) => a + (s.updatedAt || 0), 0) + ':'
-  + pls.reduce((a, p) => a + (p.updatedAt || 0), 0);
+  + pls.reduce((a, p) => a + (p.updatedAt || 0), 0) + ':'
+  // vocalistas na assinatura: servidor regravado por aparelho antigo (sem `singers`) difere
+  // da mesclagem daqui e força o reenvio, devolvendo os vocalistas ao servidor
+  + (singers || []).length + ':' + (singers || []).reduce((a, v) => a + (v.updatedAt || 0), 0);
 const syncSignal = () => (AbortSignal.timeout ? AbortSignal.timeout(90000) : undefined);
 async function doSync(manual) {
   if (syncBusy) { if (manual) toast('Já sincronizando…'); return; }
@@ -4103,8 +4537,8 @@ async function doSync(manual) {
     // aparelho parado por mais tempo que o GC de lápides: o que só existe aqui pode ter sido
     // apagado lá com a lápide já coletada — enviar de volta ressuscitaria tudo
     if (haveRemote && SYNC.lastAt && Date.now() - SYNC.lastAt > 90 * 24 * 3600 * 1000) {
-      const rIds = new Set([...(remote?.songs || []), ...(remote?.playlists || [])].map(it => it.id));
-      const soAqui = [...SONGS, ...PLAYLISTS].filter(it => !rIds.has(it.id)).length;
+      const rIds = new Set([...(remote?.songs || []), ...(remote?.playlists || []), ...(remote?.singers || [])].map(it => it?.id));
+      const soAqui = [...SONGS, ...PLAYLISTS, ...SINGERS].filter(it => !rIds.has(it.id)).length;
       if (soAqui && !confirm(`Faz mais de 90 dias que este aparelho não sincroniza.\n\n${soAqui} item(ns) existem só aqui e podem ter sido apagados nos outros aparelhos. Continuar vai enviá-los de volta para todos.\n\nContinuar?`)) {
         setSyncStatus('Sincronização cancelada — as alterações locais continuam pendentes.');
         return;
@@ -4115,7 +4549,7 @@ async function doSync(manual) {
     if (haveRemote) await applyMerged(merged);
 
     const needPut = SYNC.dirty || !remote
-      || libSig(merged.songs, merged.playlists) !== libSig(remote.songs || [], remote.playlists || []);
+      || libSig(merged.songs, merged.playlists, merged.singers) !== libSig(remote.songs || [], remote.playlists || [], remote.singers);
     let pushed = !needPut;
     if (needPut) {
       for (let tent = 0; tent < 2; tent++) {
@@ -4287,13 +4721,18 @@ const ensaioSongIds = pl => pl.songIds.filter(id => SONG_BY_ID.has(id));
 function ensaioSnapshot(pl) {
   const songs = ensaioSongIds(pl).map(id => {
     const s = SONG_BY_ID.get(id);
-    const n = plOffset(pl, s), capo = capoFret(s), shapeKey = keyWithOffset(s, n);
+    // mesmo tom do visualizador do dono: precedência de plKeyInfo (pl.keys > vocalista > música)
+    const info = plKeyInfo(pl, s);
+    const n = info.n, capo = capoFret(s), shapeKey = keyWithOffset(s, n);
+    const singer = singerById(info.singerId);
     let content = transposeContent(s.content || '', n, s.originalKey);
     // tabs escondidas pelo dono somem também pra banda: as linhas ficam iguais às do
     // visualizador dele, e é por número de linha que a posição do ao vivo é mandada
     if (s.hideTabs) content = stripTabs(content);
-    return { id, title: s.title, artist: s.artist || '', key: soundingKey(shapeKey, capo), shapeKey, capo,
-      note: pl.notes?.[id] || '', content };
+    const out = { id, title: s.title, artist: s.artist || '', key: soundingKey(shapeKey, capo), shapeKey, capo,
+      note: pl.notes?.[id] || '', done: !!pl.done?.[id], content };
+    if (singer) out.singer = singer.name; // nome (a banda não conhece os ids); ausente = sem vocalista
+    return out;
   });
   return { v: 1, name: pl.name, songs };
 }
@@ -4423,11 +4862,12 @@ $('#shareStop').addEventListener('click', async () => {
  * WebSocket). Enquanto o visualizador mostra uma música da playlist ao vivo, manda
  * {t:'live', on, i, line, frac} ao abrir/trocar/re-renderizar e ao rolar (inclusive a
  * rolagem automática), no máximo ~4 por segundo e sem repetir a mesma posição. */
-const LIVE = { plId: null, ws: null, n: 0, retry: 0, timer: null, ping: null, sendT: null, sentAt: 0, last: '', lastI: 0 };
+const LIVE = { plId: null, ws: null, n: 0, retry: 0, timer: null, ping: null, sendT: null, sentAt: 0, last: '', lastI: 0,
+  end: false, endI: -1 }; // "Finalizar": a música endI acabou (aviso de fim na tela da banda)
 const livePl = () => LIVE.plId && PLAYLISTS.find(p => p.id === LIVE.plId && p.share);
 function liveStart(plId) {
   if (LIVE.plId) liveStop(true);
-  LIVE.plId = plId; LIVE.retry = 0; LIVE.n = 0;
+  LIVE.plId = plId; LIVE.retry = 0; LIVE.n = 0; LIVE.end = false; LIVE.endI = -1;
   liveConnect();
   liveUi();
   toast('Ao vivo: abra uma música da playlist — a tela da banda acompanha a sua');
@@ -4474,8 +4914,8 @@ function liveRetry() {
 function liveStop(sayOff) {
   const ws = LIVE.ws;
   // o que já está na fila do socket sai antes do fechamento
-  if (sayOff && ws?.readyState === 1) ws.send(JSON.stringify({ t: 'live', on: false, i: LIVE.lastI, line: 0, frac: 0 }));
-  LIVE.plId = null; LIVE.ws = null; LIVE.last = '';
+  if (sayOff && ws?.readyState === 1) ws.send(JSON.stringify({ t: 'live', on: false, i: LIVE.lastI, line: 0, frac: 0, end: false }));
+  LIVE.plId = null; LIVE.ws = null; LIVE.last = ''; LIVE.end = false; LIVE.endI = -1;
   clearTimeout(LIVE.timer); clearTimeout(LIVE.sendT); LIVE.sendT = null; clearInterval(LIVE.ping);
   try { ws?.close(1000); } catch {}
   liveUi();
@@ -4491,7 +4931,11 @@ function liveState() {
   if (i < 0) return null;
   // palco em 2 colunas rola na horizontal: a âncora por linha não faz sentido, vai só a música
   const a = stageTwoCols() ? { line: 0, frac: 0 } : readAnchor($('#vscroll'), $('#vpre'));
-  return { t: 'live', on: true, i, line: a.line, frac: a.frac };
+  // o fim vale só pra música finalizada: trocou de música, as mensagens voltam com end:false
+  // (e voltar a ela depois não ressuscita o aviso). Rolar a MESMA música depois de finalizar
+  // mantém end:true — o dono costuma voltar ao topo enquanto a banda ainda lê o "Fim".
+  if (LIVE.end && i !== LIVE.endI) { LIVE.end = false; LIVE.endI = -1; }
+  return { t: 'live', on: true, i, line: a.line, frac: a.frac, end: LIVE.end };
 }
 function liveNudge() {
   if (!LIVE.plId || LIVE.sendT) return;
@@ -4501,12 +4945,51 @@ function liveFlush() {
   LIVE.sendT = null;
   if (LIVE.ws?.readyState !== 1) return;
   const m = liveState(); if (!m) return;
-  const k = `${m.i}:${m.line}:${m.frac}`;
+  const k = `${m.i}:${m.line}:${m.frac}:${m.end ? 1 : 0}`;
   if (k === LIVE.last) return;
   LIVE.last = k; LIVE.lastI = m.i; LIVE.sentAt = Date.now();
   LIVE.ws.send(JSON.stringify(m));
 }
 $('#vscroll').addEventListener('scroll', () => { if (LIVE.plId) liveNudge(); }, { passive: true });
+/* tira o aviso de fim (desfez o ✓ ou limpou as marcações) e avisa a banda já */
+function liveEndOff() {
+  LIVE.end = false; LIVE.endI = -1;
+  clearTimeout(LIVE.sendT); LIVE.sendT = null;
+  liveFlush();
+  const pl = vPl(); if (pl) liveFinishUi(pl);
+}
+/* botão "Finalizar" na barra da playlist: só com o ao vivo desta playlist ligado */
+function liveFinishUi(pl) {
+  const b = $('#vFinish'); if (!b) return;
+  const show = !!pl && LIVE.plId === pl.id && !!vContext;
+  b.style.display = show ? '' : 'none';
+  if (!show) return;
+  const sid = (vContext.ids || pl.songIds)[vContext.index];
+  const on = !!pl.done?.[sid];
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '✓ Finalizada' : 'Finalizar';
+}
+/* Finalizar: marca a música como ensaiada (pl.done, pela entrada da playlist — a mesma id
+ * que a tela da playlist e o retrato usam, mesmo depois de trocar de versão) e manda
+ * end:true. Tocar de novo numa música já finalizada desfaz. */
+$('#vFinish').addEventListener('click', async () => {
+  const pl = livePl(); if (!pl || !vContext || vContext.playlistId !== pl.id) return;
+  const sid = (vContext.ids || pl.songIds)[vContext.index] || vSongId;
+  pl.done = pl.done || {};
+  if (pl.done[sid]) {
+    delete pl.done[sid];
+    LIVE.end = false; LIVE.endI = -1;
+  } else {
+    pl.done[sid] = now();
+    const m = liveState();
+    LIVE.end = !!m; LIVE.endI = m ? m.i : -1;
+  }
+  liveFinishUi(pl);
+  clearTimeout(LIVE.sendT); LIVE.sendT = null;
+  liveFlush(); // na hora, sem a espera de 250 ms
+  await plPut(pl);
+});
 function liveUi() {
   const pl = plDetailId && PLAYLISTS.find(p => p.id === plDetailId);
   const b = $('#plsLive');
@@ -4520,6 +5003,8 @@ function liveUi() {
   v.style.display = show ? 'inline-block' : 'none';
   v.textContent = !show ? '' : LIVE.ws?.readyState === 1
     ? `● Ao vivo · ${LIVE.n} na sala` : '● Ao vivo · conectando…';
+  if (vContext) liveFinishUi(vPl()); // ligou/desligou o ao vivo com a cifra aberta
+  else $('#vFinish').style.display = 'none';
 }
 $('#plsLive').addEventListener('click', () => {
   const pl = PLAYLISTS.find(p => p.id === plDetailId); if (!pl?.share) return;
