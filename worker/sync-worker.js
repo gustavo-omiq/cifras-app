@@ -7,6 +7,12 @@
  *                               sem conferir a base (recuperação de um blob corrompido no KV)
  *   DELETE /sync              — apaga tudo da chave (manifesto e todos os pedaços); 204
  *   GET    /proxy?url=<url>   — proxy para páginas do cifraclub.com.br, só pras origens do app
+ *   POST   /ensaio            — cria um ensaio compartilhado (só origens do app); 201 {id, token, rev}
+ *   GET    /ensaio/:id        — público: {rev, setlist, live}
+ *   PUT    /ensaio/:id        — troca o snapshot (Bearer <token>)
+ *   DELETE /ensaio/:id        — encerra o ensaio (Bearer <token>); 204
+ *   GET    /ensaio/:id/ws     — WebSocket do modo ao vivo (?token= = dono; sem token = ouvinte)
+ *                               Detalhes em ensaio.js (um Durable Object por ensaio).
  *
  * Identidade sem conta: a chave de sincronização vai em "Authorization: Bearer <chave>";
  * a entrada no KV é indexada por sha256(chave), então a chave nunca é armazenada.
@@ -34,6 +40,9 @@
  * (documento inteiro num valor só) continuam legíveis.
  */
 
+import { Ensaio, handleEnsaio } from './ensaio.js';
+export { Ensaio }; // a classe do Durable Object precisa sair do módulo principal
+
 const KEY_MIN_LEN = 16;
 const CHUNK_BYTES = 10 * 1024 * 1024; // por pedaço, sob o limite de 25 MB por valor do KV
 const MAX_CHUNKS = 40;                // teto de segurança (~400 MB comprimidos)
@@ -47,7 +56,7 @@ const okOrigin = origin => /^https:\/\/gustavo-omiq\.github\.io$/.test(origin)
 function corsHeaders(origin) {
   return {
     'Access-Control-Allow-Origin': okOrigin(origin) ? origin : 'https://gustavo-omiq.github.io',
-    'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Base-Rev',
     'Access-Control-Expose-Headers': 'X-Sync-Rev, X-Sync-Time', // sem isso o navegador não deixa ler
     'Access-Control-Max-Age': '86400',
@@ -275,18 +284,26 @@ async function handleProxy(req, url, cors) {
   return new Response(r.body, { status: r.status, headers: h });
 }
 
+/* o ensaio é público (a página da banda pode estar em qualquer lugar, e PUT/DELETE valem
+ * pelo token, não pela origem): CORS aberto. Criar continua restrito às origens do app,
+ * conferido no próprio handler. */
+const ensaioCors = cors => ({ ...cors, 'Access-Control-Allow-Origin': '*' });
+const isEnsaio = path => path === '/ensaio' || path.startsWith('/ensaio/');
+
 /* relógio do servidor em toda resposta de /sync (inclusive erros) */
 const withSyncTime = res => { res.headers.set('X-Sync-Time', String(Date.now())); return res; };
 
 export default {
   async fetch(req, env) {
-    const cors = corsHeaders(req.headers.get('Origin') || '');
     const url = new URL(req.url);
+    let cors = corsHeaders(req.headers.get('Origin') || '');
+    if (isEnsaio(url.pathname)) cors = ensaioCors(cors);
     try {
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
       if (url.pathname === '/sync') return withSyncTime(await handleSync(req, env, url, cors));
       if (url.pathname === '/proxy') return await handleProxy(req, url, cors);
-      return json({ app: 'cifras-sync', rotas: ['/sync', '/proxy'] }, 200, cors);
+      if (isEnsaio(url.pathname)) return await handleEnsaio(req, env, url, cors, okOrigin);
+      return json({ app: 'cifras-sync', rotas: ['/sync', '/proxy', '/ensaio'] }, 200, cors);
     } catch (e) {
       // exceção solta virava erro 1101 da Cloudflare, sem CORS — o navegador só mostrava
       // "failed to fetch" e o app não tinha como explicar o que houve

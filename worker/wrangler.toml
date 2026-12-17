@@ -7,3 +7,13 @@ compatibility_date = "2026-07-16"
 [[kv_namespaces]]
 binding = "SYNC_KV"
 id = "46b755a9135c4006b8356e1918ee8e43"
+
+# Ensaio compartilhado: um Durable Object por link (worker/ensaio.js).
+# SQLite é o backend que o plano free aceita.
+[[durable_objects.bindings]]
+name = "ENSAIO"
+class_name = "Ensaio"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Ensaio"]

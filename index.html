@@ -683,6 +683,10 @@ input:focus, textarea:focus {
   white-space: normal; line-height: 1.3; max-height: 2.6em;
   overflow: hidden; overflow-wrap: anywhere;
 }
+/* ensaio ao vivo: o dono vê que está transmitindo e quantos da banda estão na sala */
+#vhead #vLive { color: var(--danger); background: transparent; padding-left: 0; font-weight: 700; }
+#plsLive { white-space: nowrap; }
+#plsLive.on { background: var(--danger-bg); color: var(--danger-ink); }
 /* tom atual: fica sempre à vista no cabeçalho, sem abrir a engrenagem */
 #vhead #vKeyHead { display: inline-block; }
 #vhead #vKeyHead:empty { display: none; }
@@ -1057,6 +1061,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <div class="vn" id="vKeyHead"></div>
         <div class="vn" id="vNote"></div>
         <div class="vn" id="vCapoBadge"></div>
+        <div class="vn" id="vLive" role="status"></div>
         <div class="chips" id="vVersions" style="display:none;margin:6px 0 0"></div>
       </div>
       <button class="iconbtn playbtn" id="vScrollPlay" title="Rolagem automática" aria-label="Ligar ou pausar rolagem automática">
@@ -1133,6 +1138,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <div class="vt" id="plDetailName"></div>
         <div class="va" id="plDetailCount"></div>
       </div>
+      <button class="btn sm subtle" id="plsLive" style="display:none" aria-pressed="false" title="Ao vivo: a banda acompanha a música e a rolagem">Ao vivo</button>
       <button class="iconbtn playbtn" id="plDetailPlay" title="Tocar a playlist" aria-label="Tocar a playlist">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
       </button>
@@ -1181,10 +1187,30 @@ html, body { overflow-x: hidden; max-width: 100%; }
     <div class="row">
       <button class="btn sm ghost" id="plDetailRen">Renomear</button>
       <button class="btn sm ghost" id="plDetailExport">Exportar</button>
+      <button class="btn sm ghost" id="plDetailShare">Compartilhar ensaio</button>
       <button class="btn sm danger" id="plDetailDel">Excluir</button>
     </div>
     <div class="row" style="margin-top:14px">
       <button class="btn ghost" id="plMenuClose">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="modalShare">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalShareT" style="max-width:440px">
+    <h3 id="modalShareT">Compartilhar ensaio</h3>
+    <p class="muted">Quem abrir o link vê a ordem das músicas e as cifras no tom da playlist, com as notas — sem conta e sem instalar nada. O que você mudar na playlist chega sozinho; com o <b>Ao vivo</b> ligado, a tela da banda acompanha a sua.</p>
+    <p class="muted" id="shareStatus" role="status" style="margin-top:10px"></p>
+    <div id="shareLinkBox" style="display:none;margin-top:12px">
+      <input type="text" id="shareLink" readonly aria-label="Link do ensaio" style="width:100%">
+      <div class="row" style="margin-top:10px">
+        <button class="btn sm" id="shareCopy">Copiar</button>
+        <button class="btn sm subtle" id="shareSend">Compartilhar</button>
+        <button class="btn sm danger" id="shareStop">Parar de compartilhar</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn ghost" id="shareClose">Fechar</button>
     </div>
   </div>
 </div>
@@ -1372,6 +1398,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
 
 <div id="toast" role="status" aria-live="polite"></div>
 
+<script src="cifra-core.js"></script>
 <script>
 'use strict';
 /* =====================================================================
@@ -1383,11 +1410,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
 /* ------------------------- utilidades ------------------------- */
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
-const CH_OPEN = '\u0011', CH_CLOSE = '\u0012'; // delimitadores internos de acorde
-const TOKEN_RE = /\u0011([^\u0012]*)\u0012/g;
-
-/* tolerante a null/número (dados de backup/sync podem vir tortos) e escapa aspas — também é usado em atributos */
-const escHtml = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+/* CH_OPEN/CH_CLOSE, TOKEN_RE e escHtml vêm de cifra-core.js (carregado antes deste script) */
 const norm = s => (s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-'+Date.now()+'-'+Math.floor(Math.random()*1e9));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2390,107 +2413,7 @@ let vSongId = null;
 let vContext = null; // {playlistId, index} quando aberto por playlist
 let fontSize = 14;
 
-/* ---- quebra de linha inteligente ----
- * Linhas maiores que a tela são quebradas SEM perder o alinhamento: o par
- * acorde+letra é cortado na mesma coluna (em espaço da letra), então cada
- * acorde continua sobre a própria sílaba. Tablaturas não quebram (rolam). */
-const TOKEN_G = /\u0011[^\u0012]*\u0012/g;
-const stripTk = s => s.replace(/[\u0011\u0012]/g, '');
-const visLen = s => stripTk(s).length;
-/* tabs não são marcadas no conteúdo salvo (o parser achata o <span class="tablatura">),
- * então linhas de tablatura são detectadas por heurística: cordas com traços */
-const isTabLine = v => v.includes('|-') || v.includes('-|');
-const hasTabs = content => content.split('\n').some(l => isTabLine(stripTk(l)));
-function stripTabs(content) {
-  return content.split('\n').filter(l => !isTabLine(stripTk(l))).join('\n')
-    .replace(/\n{3,}/g, '\n\n');
-}
-/* recorta a faixa de colunas visíveis [from, to) preservando tokens inteiros;
- * acorde que atravessa o corte vai para o segmento seguinte */
-function sliceTokens(s, from, to) {
-  let out = '', col = 0, i = 0, debt = 0; // debt: colunas que o acorde da borda ocupa além de `from`
-  while (i < s.length) {
-    if (s[i] === CH_OPEN) {
-      const j = s.indexOf(CH_CLOSE, i);
-      if (j === -1) { // token sem fechamento (conteúdo corrompido): emite o resto e sai
-        if (col >= from) out += s.slice(i);
-        break;
-      }
-      const chord = s.slice(i + 1, j);
-      const w = chord.length;
-      if (col >= from && col + w <= to) out += CH_OPEN + chord + CH_CLOSE;
-      else if (col < from && col + w > from) { // atravessa `from`: entra inteiro no início do segmento
-        out += CH_OPEN + chord + CH_CLOSE;
-        debt = col + w - from; // o excedente é descontado dos espaços seguintes pra não deslocar o resto
-      }
-      col += w; i = j + 1;
-    } else {
-      if (col >= from && col < to) {
-        if (debt > 0 && s[i] === ' ' && s[i + 1] === ' ') debt--; // come o espaço, mas deixa ao menos um
-        else out += s[i];
-      }
-      col++; i++;
-    }
-  }
-  return out;
-}
-function findCut(visible, cols) {
-  const lim = Math.min(cols, visible.length - 1);
-  for (let i = lim; i > 0; i--)
-    if (visible[i] === ' ' && visible[i - 1] !== ' ') return i;
-  return cols; // palavra maior que a tela: quebra dura
-}
-function wrapPair(chordLine, lyricLine, cols, out) {
-  let c = chordLine, l = lyricLine, guard = 0;
-  while ((visLen(l) > cols || visLen(c) > cols) && guard++ < 60) {
-    const cut = findCut(l, cols);
-    let rs = cut;
-    while (l[rs] === ' ') rs++;
-    // o 1º segmento vai até rs: acorde sobre os espaços consumidos pelo corte não pode sumir
-    out.push(sliceTokens(c, 0, rs), l.slice(0, cut));
-    c = sliceTokens(c, rs, Infinity);
-    l = l.slice(rs);
-  }
-  out.push(c, l);
-}
-function wrapSingle(line, cols) {
-  const segs = [];
-  let s = line, guard = 0;
-  while (visLen(s) > cols && guard++ < 60) {
-    const v = stripTk(s);
-    const cut = findCut(v, cols);
-    let rs = cut;
-    while (v[rs] === ' ') rs++;
-    segs.push(sliceTokens(s, 0, cut));
-    s = sliceTokens(s, rs, Infinity);
-  }
-  segs.push(s);
-  return segs;
-}
-function wrapContent(content, cols) {
-  if (!isFinite(cols) || cols < 12) return content;
-  const src = content.split('\n');
-  const out = [];
-  const isPure = ln => ln.indexOf(CH_OPEN) !== -1 && ln.replace(TOKEN_G, '').trim() === '';
-  for (let i = 0; i < src.length; i++) {
-    const cur = src[i];
-    const vis = stripTk(cur);
-    if (isTabLine(vis)) { out.push(cur); continue; }
-    if (isPure(cur) && i + 1 < src.length) {
-      const next = src[i + 1];
-      const nvis = stripTk(next);
-      if (!isPure(next) && !isTabLine(nvis) && nvis.trim() !== '') {
-        if (visLen(cur) > cols || visLen(next) > cols) wrapPair(cur, next, cols, out);
-        else out.push(cur, next);
-        i++;
-        continue;
-      }
-    }
-    if (visLen(cur) > cols) out.push(...wrapSingle(cur, cols));
-    else out.push(cur);
-  }
-  return out.join('\n');
-}
+/* quebra de linha, HTML da cifra e âncora de posição: ver cifra-core.js */
 /* quantas colunas de texto cabem na tela com a fonte atual */
 function viewerCols() {
   const box = $('#vscroll');
@@ -2637,8 +2560,7 @@ function renderViewer() {
   // palco em 2 colunas: tablatura larga invadiria a outra coluna — some só no visual
   if (s.hideTabs || stageTwoCols()) content = stripTabs(content);
   $('#vpre').style.fontSize = fontSize + 'px';
-  const wrapped = wrapContent(content, viewerCols());
-  $('#vpre').innerHTML = escHtml(wrapped).replace(TOKEN_RE, '<b class="ch" tabindex="0" role="button">$1</b>');
+  $('#vpre').innerHTML = cifraHtml(content, viewerCols(), '<b class="ch" tabindex="0" role="button">');
 
   const nav = $('#vnav');
   if (vContext) {
@@ -2651,6 +2573,8 @@ function renderViewer() {
       $('#vNext').disabled = vContext.index >= ids.length - 1;
     } else nav.style.display = 'none';
   } else nav.style.display = 'none';
+  liveUi();
+  liveNudge(); // música nova ou re-renderizada (fonte, tom): a banda recebe a posição
 }
 async function setTranspose(delta, reset) {
   const s = vSong(); if (!s) return;
@@ -3124,6 +3048,7 @@ function renderPlScreen() {
   $('#plDetailName').textContent = pl.name;
   $('#plDetailCount').textContent = `${ids.length} música${ids.length === 1 ? '' : 's'}`;
   $('#plDetailPlay').disabled = !ids.length;
+  liveUi();
   $$('#plsSortChips .chip').forEach(c => c.classList.toggle('active', c.dataset.sort === plsSort));
   $('#plsViewList').classList.toggle('on', plsView === 'list');
   $('#plsViewCards').classList.toggle('on', plsView === 'cards');
@@ -3244,6 +3169,7 @@ $('#plDetailExport').addEventListener('click', () => {
 $('#plDetailDel').addEventListener('click', async () => {
   const pl = PLAYLISTS.find(p => p.id === plDetailId); if (!pl) return;
   if (!confirm(`Excluir a playlist "${pl.name}"? (as cifras continuam na biblioteca)`)) return;
+  if (pl.share) ensaioEnd(pl); // o link da banda morre junto (sem esperar a rede)
   await addTombstone(pl.id);
   await dbDel('playlists', pl.id); await reloadPlaylists();
   closePlaylistScreen();
@@ -4044,6 +3970,7 @@ let dirtyGen = 0;
 
 function markDirty(store) {
   if (store !== 'songs' && store !== 'playlists') return;
+  ensaioSchedule(); // playlist/cifra compartilhada pode ter mudado: republica (com espera)
   dirtyGen++;
   if (!SYNC.dirty) { SYNC.dirty = true; setSetting('sync', SYNC); }
   scheduleSync();
@@ -4106,6 +4033,7 @@ async function applyMerged(merged) {
   await setSetting('tombstones', TOMBS);
   await reloadCache();
   rerenderLists();
+  ensaioSchedule(); // o que veio de outro aparelho também chega à banda
 }
 function setSyncStatus(txt) {
   const el = $('#syncStatus');
@@ -4331,6 +4259,274 @@ $('#syncWipeServer').addEventListener('click', async () => {
 });
 window.addEventListener('online', () => scheduleSync());
 
+/* ------------------------- ensaio compartilhado (lado do dono) ------------------------- */
+/* O dono publica um retrato da playlist (cifras já no tom da playlist, com as notas) num
+ * Durable Object do Worker, e a banda abre ensaio.html#<id> sem conta nenhuma. pl.share =
+ * {id, token, w} é campo da playlist: vai pelo sync, então qualquer aparelho do dono
+ * republica e comanda o ao vivo. Contrato do Worker: worker/ensaio.js. */
+const ensaioWorker = () => (SYNC.url || SYNC_URL_DEFAULT).replace(/\/+$/, '');
+/* base a partir do endereço atual (funciona em localhost); &w= só quando o Worker não é o padrão */
+function ensaioLink(sh) {
+  const base = location.origin + location.pathname.replace(/[^/]*$/, '') + 'ensaio.html';
+  return `${base}#${sh.id}` + (sh.w && sh.w !== SYNC_URL_DEFAULT ? '&w=' + encodeURIComponent(sh.w) : '');
+}
+const ensaioSignal = () => (AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined);
+function ensaioFetch(sh, method, body) {
+  const headers = { 'Authorization': 'Bearer ' + sh.token };
+  if (body) headers['Content-Type'] = 'application/json';
+  return fetch(`${sh.w}/ensaio/${encodeURIComponent(sh.id)}`, { method, headers, body, signal: ensaioSignal() });
+}
+async function ensaioErr(res) {
+  if (res.status === 413) return 'a playlist ficou grande demais para compartilhar';
+  try { const j = await res.json(); if (j?.error) return `${j.error} (HTTP ${res.status})`; } catch {}
+  return 'HTTP ' + res.status;
+}
+/* só as cifras que existem neste aparelho, na ordem da playlist: o índice `i` do ao vivo
+ * é a posição NESTA lista (não na ordem da tela, que pode estar por título/artista) */
+const ensaioSongIds = pl => pl.songIds.filter(id => SONG_BY_ID.has(id));
+function ensaioSnapshot(pl) {
+  const songs = ensaioSongIds(pl).map(id => {
+    const s = SONG_BY_ID.get(id);
+    const n = plOffset(pl, s), capo = capoFret(s), shapeKey = keyWithOffset(s, n);
+    let content = transposeContent(s.content || '', n, s.originalKey);
+    // tabs escondidas pelo dono somem também pra banda: as linhas ficam iguais às do
+    // visualizador dele, e é por número de linha que a posição do ao vivo é mandada
+    if (s.hideTabs) content = stripTabs(content);
+    return { id, title: s.title, artist: s.artist || '', key: soundingKey(shapeKey, capo), shapeKey, capo,
+      note: pl.notes?.[id] || '', content };
+  });
+  return { v: 1, name: pl.name, songs };
+}
+/* updatedAt entra só no envio: comparar com ele mudaria a cada gravação sem mudar nada */
+const ensaioBody = key => key.slice(0, -1) + ',"updatedAt":' + now() + '}';
+
+/* Republicação: um agendador só, com espera de ~2 s (rajadas de toques viram um envio).
+ * Monta o retrato a partir da memória (barato: só as cifras da playlist) e faz PUT apenas
+ * se mudou desde o último envio bem-sucedido. ENS.sent é só memória: ao abrir o app o
+ * primeiro retrato vai uma vez. */
+const ENS = { sent: new Map(), timer: null, busy: false, again: false, modalPl: null };
+function ensaioSchedule(ms = 2000) {
+  if (!PLAYLISTS.some(p => p.share)) return;
+  clearTimeout(ENS.timer);
+  ENS.timer = setTimeout(ensaioPublish, ms);
+}
+async function ensaioPublish() {
+  if (ENS.busy) { ENS.again = true; return; }
+  if (!navigator.onLine) return; // o evento 'online' reagenda
+  ENS.busy = true;
+  let retry = false;
+  try {
+    for (const pl of PLAYLISTS.filter(p => p.share?.id && p.share.token && p.share.w)) {
+      const sh = pl.share;
+      const key = JSON.stringify(ensaioSnapshot(pl));
+      if (ENS.sent.get(sh.id) === key) continue;
+      let res;
+      try { res = await ensaioFetch(sh, 'PUT', ensaioBody(key)); } catch { retry = true; continue; }
+      if (res.ok) {
+        ENS.sent.set(sh.id, key);
+        // reordenou com o ao vivo ligado: o índice guardado na sala aponta pra posição antiga,
+        // e quem entrar agora seguiria a música errada — reenvia a posição atual
+        if (LIVE.plId === pl.id) { LIVE.last = ''; liveNudge(); }
+      } else if (res.status === 404) { // apagado (por outro aparelho, ou expirou)
+        await ensaioForget(pl.id, sh.id);
+        toast(`O ensaio de "${pl.name}" foi encerrado — o link parou de funcionar`, 5000);
+      } else if (res.status === 413 || res.status === 401 || res.status === 403) {
+        ENS.sent.set(sh.id, key); // não adianta insistir com o mesmo conteúdo
+        toast(`Não foi possível atualizar o ensaio de "${pl.name}": ${await ensaioErr(res)}`, 5000);
+      } else retry = true; // 5xx/limite: tenta de novo depois
+    }
+  } finally {
+    ENS.busy = false;
+    if (ENS.again) { ENS.again = false; ensaioSchedule(); }
+    else if (retry) ensaioSchedule(60000);
+  }
+}
+window.addEventListener('online', () => ensaioSchedule());
+
+/* tira pl.share (só se ainda for o mesmo ensaio: outro aparelho pode ter criado um novo) */
+async function ensaioForget(plId, shareId) {
+  if (LIVE.plId === plId) liveStop(false);
+  ENS.sent.delete(shareId);
+  await mutatePlaylist(plId, p => { if (p.share?.id !== shareId) return false; delete p.share; });
+  if (ENS.modalPl === plId) renderShareModal();
+}
+/* playlist excluída: encerra o link sem esperar a rede (se falhar, expira no servidor) */
+function ensaioEnd(pl) {
+  if (LIVE.plId === pl.id) liveStop(true);
+  ENS.sent.delete(pl.share.id);
+  ensaioFetch(pl.share, 'DELETE').catch(() => {});
+}
+
+function renderShareModal() {
+  const pl = PLAYLISTS.find(p => p.id === ENS.modalPl);
+  const sh = pl?.share;
+  $('#shareLinkBox').style.display = sh ? '' : 'none';
+  $('#shareSend').style.display = navigator.share ? '' : 'none';
+  if (sh) {
+    $('#shareLink').value = ensaioLink(sh);
+    $('#shareStatus').textContent = `Link do ensaio de "${pl.name}". Para comandar a tela da banda, ligue o Ao vivo na tela da playlist.`;
+  }
+}
+async function openShareModal(plId) {
+  const pl = PLAYLISTS.find(p => p.id === plId); if (!pl) return;
+  ENS.modalPl = plId;
+  $('#modalPlMenu').classList.remove('open');
+  $('#shareStatus').textContent = '';
+  renderShareModal();
+  $('#modalShare').classList.add('open');
+  if (pl.share) return;
+  if (!ensaioSongIds(pl).length) { $('#shareStatus').textContent = 'A playlist ainda não tem músicas neste aparelho.'; return; }
+  if (!navigator.onLine) { $('#shareStatus').textContent = 'Sem internet — crie o link quando voltar.'; return; }
+  $('#shareStatus').textContent = 'Criando o link…';
+  const w = ensaioWorker();
+  const key = JSON.stringify(ensaioSnapshot(pl));
+  try {
+    const res = await fetch(`${w}/ensaio`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ensaioBody(key), signal: ensaioSignal(),
+    });
+    if (!res.ok) throw new Error(await ensaioErr(res));
+    const { id, token } = await res.json();
+    if (!id || !token) throw new Error('resposta inválida do servidor');
+    ENS.sent.set(id, key); // acabou de ir: a gravação de pl.share não precisa republicar
+    await mutatePlaylist(plId, p => { p.share = { id, token, w }; });
+    if (ENS.modalPl === plId) renderShareModal();
+  } catch (e) {
+    if (ENS.modalPl === plId) $('#shareStatus').textContent = 'Não foi possível criar o link: ' + netErr(e, w).message;
+  }
+}
+$('#plDetailShare').addEventListener('click', () => openShareModal(plDetailId));
+$('#shareClose').addEventListener('click', () => $('#modalShare').classList.remove('open'));
+$('#shareCopy').addEventListener('click', async () => {
+  const inp = $('#shareLink');
+  try { await navigator.clipboard.writeText(inp.value); }
+  catch { inp.select(); try { document.execCommand('copy'); } catch {} } // sem permissão de área de transferência
+  toast('Link copiado');
+});
+$('#shareSend').addEventListener('click', () => {
+  const pl = PLAYLISTS.find(p => p.id === ENS.modalPl);
+  navigator.share?.({ title: pl ? `Ensaio: ${pl.name}` : 'Ensaio', url: $('#shareLink').value }).catch(() => {});
+});
+$('#shareStop').addEventListener('click', async () => {
+  const pl = PLAYLISTS.find(p => p.id === ENS.modalPl);
+  const sh = pl?.share; if (!sh) return;
+  if (!confirm('Parar de compartilhar? O link deixa de funcionar para a banda.')) return;
+  try {
+    const res = await ensaioFetch(sh, 'DELETE');
+    if (!res.ok && res.status !== 404) throw new Error(await ensaioErr(res));
+  } catch (e) { return toast('Não foi possível encerrar: ' + netErr(e, sh.w).message, 5000); }
+  await ensaioForget(pl.id, sh.id);
+  $('#modalShare').classList.remove('open');
+  toast('Ensaio encerrado — o link parou de funcionar');
+});
+
+/* Ao vivo: WebSocket como dono (token na query — navegador não manda cabeçalho em
+ * WebSocket). Enquanto o visualizador mostra uma música da playlist ao vivo, manda
+ * {t:'live', on, i, line, frac} ao abrir/trocar/re-renderizar e ao rolar (inclusive a
+ * rolagem automática), no máximo ~4 por segundo e sem repetir a mesma posição. */
+const LIVE = { plId: null, ws: null, n: 0, retry: 0, timer: null, ping: null, sendT: null, sentAt: 0, last: '', lastI: 0 };
+const livePl = () => LIVE.plId && PLAYLISTS.find(p => p.id === LIVE.plId && p.share);
+function liveStart(plId) {
+  if (LIVE.plId) liveStop(true);
+  LIVE.plId = plId; LIVE.retry = 0; LIVE.n = 0;
+  liveConnect();
+  liveUi();
+  toast('Ao vivo: abra uma música da playlist — a tela da banda acompanha a sua');
+}
+function liveConnect() {
+  const pl = livePl(); if (!pl) return liveStop(false);
+  const sh = pl.share;
+  const url = sh.w.replace(/^http/, 'ws') + `/ensaio/${encodeURIComponent(sh.id)}/ws?token=${encodeURIComponent(sh.token)}`;
+  let ws;
+  try { ws = new WebSocket(url); } catch { return liveRetry(); }
+  LIVE.ws = ws;
+  ws.onopen = () => {
+    LIVE.retry = 0; LIVE.last = ''; // reconectou: a posição atual vai de novo
+    clearInterval(LIVE.ping);
+    LIVE.ping = setInterval(() => { if (ws.readyState === 1) ws.send('{"t":"ping"}'); }, 30000);
+    liveNudge();
+  };
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.t === 'hello') {
+      if (m.role !== 'owner') { liveStop(false); return toast('O servidor não reconheceu este aparelho como dono do ensaio', 5000); }
+      LIVE.n = m.n || 0; liveUi();
+    } else if (m.t === 'peers') { LIVE.n = m.n || 0; liveUi(); }
+    else if (m.t === 'ended') {
+      const id = LIVE.plId;
+      liveStop(false);
+      ensaioForget(id, sh.id);
+      toast('O ensaio foi encerrado', 4000);
+    }
+  };
+  ws.onclose = () => {
+    if (LIVE.ws !== ws) return; // socket antigo (já desligado ou trocado)
+    LIVE.ws = null;
+    clearInterval(LIVE.ping);
+    liveUi();
+    if (LIVE.plId) liveRetry();
+  };
+}
+function liveRetry() {
+  clearTimeout(LIVE.timer);
+  const ms = Math.min(30000, 1000 * 2 ** LIVE.retry++);
+  LIVE.timer = setTimeout(() => { if (LIVE.plId && !LIVE.ws) liveConnect(); }, ms);
+}
+function liveStop(sayOff) {
+  const ws = LIVE.ws;
+  // o que já está na fila do socket sai antes do fechamento
+  if (sayOff && ws?.readyState === 1) ws.send(JSON.stringify({ t: 'live', on: false, i: LIVE.lastI, line: 0, frac: 0 }));
+  LIVE.plId = null; LIVE.ws = null; LIVE.last = '';
+  clearTimeout(LIVE.timer); clearTimeout(LIVE.sendT); LIVE.sendT = null; clearInterval(LIVE.ping);
+  try { ws?.close(1000); } catch {}
+  liveUi();
+}
+/* posição atual, ou null se o visualizador não está numa música da playlist ao vivo */
+function liveState() {
+  if (!vSongId || !vContext || vContext.playlistId !== LIVE.plId) return null;
+  const pl = livePl(); if (!pl) return null;
+  const snap = ensaioSongIds(pl);
+  let i = snap.indexOf(vSongId);
+  // trocou de versão no seletor: vale a posição da música na playlist
+  if (i < 0) i = snap.indexOf((vContext.ids || pl.songIds)[vContext.index]);
+  if (i < 0) return null;
+  // palco em 2 colunas rola na horizontal: a âncora por linha não faz sentido, vai só a música
+  const a = stageTwoCols() ? { line: 0, frac: 0 } : readAnchor($('#vscroll'), $('#vpre'));
+  return { t: 'live', on: true, i, line: a.line, frac: a.frac };
+}
+function liveNudge() {
+  if (!LIVE.plId || LIVE.sendT) return;
+  LIVE.sendT = setTimeout(liveFlush, Math.max(0, 250 - (Date.now() - LIVE.sentAt)));
+}
+function liveFlush() {
+  LIVE.sendT = null;
+  if (LIVE.ws?.readyState !== 1) return;
+  const m = liveState(); if (!m) return;
+  const k = `${m.i}:${m.line}:${m.frac}`;
+  if (k === LIVE.last) return;
+  LIVE.last = k; LIVE.lastI = m.i; LIVE.sentAt = Date.now();
+  LIVE.ws.send(JSON.stringify(m));
+}
+$('#vscroll').addEventListener('scroll', () => { if (LIVE.plId) liveNudge(); }, { passive: true });
+function liveUi() {
+  const pl = plDetailId && PLAYLISTS.find(p => p.id === plDetailId);
+  const b = $('#plsLive');
+  const on = !!pl && LIVE.plId === pl.id;
+  b.style.display = pl?.share ? '' : 'none';
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '● Ao vivo' : 'Ao vivo';
+  const v = $('#vLive');
+  const show = !!LIVE.plId && vContext?.playlistId === LIVE.plId;
+  v.style.display = show ? 'inline-block' : 'none';
+  v.textContent = !show ? '' : LIVE.ws?.readyState === 1
+    ? `● Ao vivo · ${LIVE.n} na sala` : '● Ao vivo · conectando…';
+}
+$('#plsLive').addEventListener('click', () => {
+  const pl = PLAYLISTS.find(p => p.id === plDetailId); if (!pl?.share) return;
+  if (LIVE.plId === pl.id) { liveStop(true); toast('Ao vivo desligado'); }
+  else liveStart(pl.id);
+});
+
 /* ------------------------- online/offline ------------------------- */
 function updateNet() {
   const on = navigator.onLine;
@@ -4431,6 +4627,7 @@ window.addEventListener('unhandledrejection', e => {
     await loadProxies();
     updateNet();
     showView('home');
+    ensaioSchedule(5000); // retrato das playlists compartilhadas: vai uma vez ao abrir, se mudou
   } catch (e) {
     // sem isto, falhar ao abrir o banco deixava a tela em branco, sem explicação
     document.body.innerHTML = `<div style="padding:40px;max-width:40em;margin:0 auto;font:16px/1.6 system-ui,sans-serif">
