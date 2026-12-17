@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Teste: ensaio sem internet</title>
+<!-- Teste de viabilidade do "modo retiro": o iPad conversa direto com os celulares da banda
+     (WebRTC) numa rede local SEM internet, pareando por QR code. Página isolada: não toca nos
+     dados do app. Bibliotecas de QR ficam em vendor/ pra funcionar sem rede. -->
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --ink:#1b1c22; --muted:#5d6070; --acc:#3626ce; --ok:#1f7a35; --bad:#b3261e; --bd:#dfe1e8; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111216; --card:#1c1d24; --ink:#ececf1; --muted:#a2a5b4; --acc:#a9a2ff; --ok:#6fd58a; --bad:#ff8a80; --bd:#30323d; } }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); padding:16px 16px calc(24px + env(safe-area-inset-bottom)); }
+h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 8px; }
+.muted { color:var(--muted); font-size:14px; }
+.card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:14px; margin:12px 0; }
+button { font:inherit; font-weight:600; border:0; border-radius:11px; padding:12px 16px; min-height:46px; background:var(--acc); color:#fff; cursor:pointer; }
+button.sec { background:transparent; color:var(--acc); border:1.5px solid var(--acc); }
+button:disabled { opacity:.45; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+#qr { display:flex; justify-content:center; background:#fff; border-radius:12px; padding:10px; }
+#qr svg { width:min(86vw, 420px); height:auto; }
+video { width:100%; max-width:420px; border-radius:12px; background:#000; display:block; margin:0 auto; }
+textarea { width:100%; min-height:70px; font:12px ui-monospace,monospace; border-radius:10px; border:1px solid var(--bd); background:var(--bg); color:var(--ink); padding:8px; }
+.st { font-weight:700; } .ok { color:var(--ok); } .bad { color:var(--bad); }
+#big { font-size:34px; font-weight:800; text-align:center; padding:10px 0; }
+#log { font:12px/1.4 ui-monospace,monospace; white-space:pre-wrap; max-height:260px; overflow:auto; background:var(--bg); border-radius:10px; padding:8px; }
+.peer { border-top:1px solid var(--bd); padding:8px 0; font-size:14px; }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<h1>Teste: ensaio sem internet</h1>
+<p class="muted">Abra esta página <b>com internet</b> em todos os aparelhos, depois desligue a internet do roteador e siga os passos. Não recarregue a página depois.</p>
+
+<div class="card" id="pick">
+  <h2>Quem é você neste teste?</h2>
+  <div class="row">
+    <button id="bHost">Sou o iPad (conduz)</button>
+    <button id="bGuest" class="sec">Sou da banda</button>
+  </div>
+</div>
+
+<!-- anfitrião -->
+<div id="host" hidden>
+  <div class="card">
+    <h2>iPad</h2>
+    <p class="muted" id="hStep">Toque em “Novo músico” para gerar o QR de um músico.</p>
+    <div class="row">
+      <button id="bNew">Novo músico</button>
+      <button id="bScanAns" class="sec" disabled>Ler resposta do músico</button>
+    </div>
+  </div>
+  <div class="card" id="hLive" hidden>
+    <h2>Ao vivo (teste)</h2>
+    <div class="row" id="songBtns"></div>
+    <div class="row" style="margin-top:8px"><button id="bBig" class="sec">Enviar 300 KB (setlist)</button></div>
+    <div id="peers"></div>
+  </div>
+</div>
+
+<!-- músico -->
+<div id="guest" hidden>
+  <div class="card">
+    <h2>Músico</h2>
+    <p class="muted" id="gStep">Toque em “Ler QR do iPad” e aponte para a tela do iPad.</p>
+    <div class="row"><button id="bScanOffer">Ler QR do iPad</button></div>
+  </div>
+  <div class="card" id="gLive" hidden>
+    <div class="muted">Música que o iPad mandou:</div>
+    <div id="big">—</div>
+    <div class="muted" id="gInfo"></div>
+  </div>
+</div>
+
+<!-- QR / câmera / código manual -->
+<div class="card" id="qrBox" hidden>
+  <h2 id="qrTitle"></h2>
+  <div id="qr"></div>
+  <p class="muted" id="qrInfo"></p>
+</div>
+<div class="card" id="camBox" hidden>
+  <h2 id="camTitle">Aponte para o QR</h2>
+  <video id="cam" playsinline muted></video>
+  <div class="row" style="margin-top:8px"><button id="bCamStop" class="sec">Cancelar</button></div>
+</div>
+<details class="card">
+  <summary>Sem câmera? Trocar o código por texto (ex.: AirDrop)</summary>
+  <p class="muted">Código deste aparelho:</p>
+  <textarea id="myCode" readonly></textarea>
+  <div class="row"><button id="bCopy" class="sec">Copiar código</button></div>
+  <p class="muted">Código recebido do outro aparelho:</p>
+  <textarea id="theirCode"></textarea>
+  <div class="row"><button id="bUseCode" class="sec">Usar código colado</button></div>
+</details>
+
+<div class="card">
+  <h2>Diagnóstico</h2>
+  <div class="row"><span class="st" id="state">Parado</span></div>
+  <div id="log"></div>
+  <div class="row" style="margin-top:8px"><button id="bReport" class="sec">Copiar relatório</button></div>
+</div>
+
+<script src="vendor/qrcode.js"></script>
+<script src="vendor/jsQR.js"></script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const T0 = Date.now();
+const LOG = [];
+function log(msg) {
+  const line = `${((Date.now() - T0) / 1000).toFixed(1).padStart(6)}s  ${msg}`;
+  LOG.push(line);
+  const el = $('#log'); el.textContent = LOG.join('\n'); el.scrollTop = el.scrollHeight;
+}
+function setState(txt, cls) { const el = $('#state'); el.textContent = txt; el.className = 'st ' + (cls || ''); }
+window.addEventListener('error', e => log('ERRO ' + e.message));
+window.addEventListener('unhandledrejection', e => log('ERRO ' + (e.reason?.message || e.reason)));
+log(`aparelho: ${navigator.userAgent}`);
+log(`online: ${navigator.onLine} · câmera: ${!!navigator.mediaDevices?.getUserMedia} · CompressionStream: ${typeof CompressionStream}`);
+
+/* ---------- código compacto: SDP → deflate → base64url ---------- */
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+/* QR denso (versão 19+) falha na leitura pela câmera: tira do SDP o que não serve pra um canal
+ * de dados na rede local — candidatos TCP (o par escolhido é sempre UDP) e linhas opcionais */
+const slim = sdp => sdp.split('\r\n').filter(l =>
+  !(l.startsWith('a=candidate') && / tcp /i.test(l)) && !l.startsWith('a=extmap-allow-mixed') && !l.startsWith('a=msid-semantic')
+).join('\r\n');
+async function pack(type, sdp) {
+  sdp = slim(sdp);
+  const raw = new TextEncoder().encode(JSON.stringify({ t: type, s: sdp }));
+  if (typeof CompressionStream === 'undefined') return 'J' + b64u(raw);
+  const z = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  return 'Z' + b64u(z);
+}
+async function unpack(code) {
+  code = code.trim();
+  const bytes = unb64u(code.slice(1));
+  const txt = code[0] === 'Z'
+    ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()
+    : new TextDecoder().decode(bytes);
+  return JSON.parse(txt);
+}
+
+/* ---------- QR ---------- */
+function showQr(title, code, info) {
+  const qr = qrcode(0, 'L');
+  qr.addData(code, 'Byte'); qr.make();
+  $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 3, scalable: true });
+  $('#qrTitle').textContent = title;
+  $('#qrInfo').textContent = `${info} · ${code.length} caracteres · QR versão ${(qr.getModuleCount() - 17) / 4}`;
+  $('#qrBox').hidden = false;
+  $('#myCode').value = code;
+  log(`QR mostrado: ${code.length} caracteres, versão ${(qr.getModuleCount() - 17) / 4}`);
+}
+let camStream = null, camOnCode = null, camTimer = null;
+async function camera(on) { // pede a câmera (o Safari só mostra IPs reais com a câmera liberada)
+  if (camStream) return true;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    log('câmera liberada');
+    return true;
+  } catch (e) { log('câmera negada/indisponível: ' + e.name); return false; }
+}
+async function scan(title, onCode) {
+  if (!(await camera())) { alert('Sem câmera: use a troca por texto (logo abaixo).'); return; }
+  $('#camTitle').textContent = title; $('#camBox').hidden = false;
+  const v = $('#cam'); v.srcObject = camStream; await v.play().catch(() => {});
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  camOnCode = onCode;
+  clearInterval(camTimer);
+  camTimer = setInterval(() => {
+    if (!v.videoWidth) return;
+    const w = Math.min(1000, v.videoWidth), h = Math.round(v.videoHeight * w / v.videoWidth);
+    cv.width = w; cv.height = h; cx.drawImage(v, 0, 0, w, h);
+    const r = jsQR(cx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+    if (r && r.data) { const f = camOnCode; stopScan(); log(`QR lido (${r.data.length} caracteres)`); f(r.data); }
+  }, 150);
+}
+function stopScan() { clearInterval(camTimer); camOnCode = null; $('#camBox').hidden = true; $('#cam').pause(); }
+$('#bCamStop').onclick = stopScan;
+
+/* ---------- WebRTC ---------- */
+const RTC = { iceServers: [] }; // sem internet não há STUN: só candidatos da rede local
+function watch(pc, tag) {
+  pc.onicecandidate = e => { if (e.candidate) { const c = e.candidate.candidate; log(`${tag} candidato: ${c.split(' ').slice(4, 8).join(' ')}`); } };
+  pc.oniceconnectionstatechange = () => log(`${tag} ICE: ${pc.iceConnectionState}`);
+  pc.onconnectionstatechange = async () => {
+    log(`${tag} conexão: ${pc.connectionState}`);
+    if (pc.connectionState === 'connected') await logPair(pc, tag);
+  };
+}
+function gathered(pc) {
+  return new Promise(res => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, 5000); // sem rede, a coleta pode nunca "completar"
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+}
+async function logPair(pc, tag) {
+  try {
+    const st = await pc.getStats(); const by = {}; st.forEach(r => by[r.id] = r);
+    st.forEach(r => {
+      if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') {
+        const l = by[r.localCandidateId], rm = by[r.remoteCandidateId];
+        log(`${tag} PAR ESCOLHIDO: local ${l?.candidateType} ${l?.address || l?.ip || '?'} ↔ remoto ${rm?.candidateType} ${rm?.address || rm?.ip || '?'} (${l?.protocol})`);
+      }
+    });
+  } catch (e) { log('getStats falhou: ' + e.message); }
+}
+function candSummary(sdp) {
+  const c = sdp.split('\n').filter(l => l.startsWith('a=candidate'));
+  const mdns = c.filter(l => l.includes('.local')).length;
+  return `${c.length} candidatos (${mdns} mDNS .local, ${c.length - mdns} IP)`;
+}
+
+/* ---------- anfitrião (iPad) ---------- */
+const peers = []; // {n, pc, dc, rtt, st}
+let pending = null;
+$('#bHost').onclick = async () => {
+  $('#pick').hidden = true; $('#host').hidden = false;
+  log('papel: iPad (anfitrião)');
+  await camera(); // antes da oferta: com a câmera liberada o Safari expõe o IP local
+};
+$('#bNew').onclick = async () => {
+  const n = peers.length + 1;
+  const pc = new RTCPeerConnection(RTC); watch(pc, `#${n}`);
+  const dc = pc.createDataChannel('ensaio', { ordered: true });
+  const p = { n, pc, dc, rtt: null, st: 'aguardando' };
+  pending = p;
+  dc.onopen = () => { p.st = 'conectado'; log(`#${n} canal aberto ✔`); setState(`Conectado: ${peers.filter(x => x.st === 'conectado').length} músico(s)`, 'ok'); $('#hLive').hidden = false; $('#qrBox').hidden = true; $('#hStep').textContent = 'Conectado! Toque em “Novo músico” para o próximo.'; renderPeers(); };
+  dc.onclose = () => { p.st = 'desconectado'; log(`#${n} canal fechado`); renderPeers(); };
+  dc.onmessage = e => { const m = JSON.parse(e.data); if (m.t === 'pong') { p.rtt = Date.now() - m.at; renderPeers(); } if (m.t === 'got') log(`#${n} recebeu ${m.kb} KB em ${m.ms} ms`); };
+  peers.push(p);
+  setState('Gerando código…');
+  await pc.setLocalDescription(await pc.createOffer());
+  await gathered(pc);
+  const sdp = pc.localDescription.sdp;
+  log(`#${n} oferta: ${candSummary(sdp)}`);
+  showQr(`Músico ${n}: leia este QR`, await pack('o', sdp), 'Passo 1 de 2');
+  $('#hStep').textContent = `Músico ${n}: leia o QR com a página do teste. Depois toque em “Ler resposta do músico”.`;
+  $('#bScanAns').disabled = false;
+  setState(`Aguardando músico ${n}…`);
+};
+async function hostAnswer(code) {
+  if (!pending) return log('nenhuma oferta pendente');
+  const m = await unpack(code);
+  if (m.t !== 'a') return alert('Este QR não é uma resposta de músico.');
+  log(`#${pending.n} resposta: ${candSummary(m.s)}`);
+  await pending.pc.setRemoteDescription({ type: 'answer', sdp: m.s });
+  $('#bScanAns').disabled = true;
+  setState(`Conectando músico ${pending.n}…`);
+  const p = pending; pending = null;
+  setTimeout(() => { if (p.st !== 'conectado') { log(`#${p.n} NÃO conectou em 15 s (estado ${p.pc.connectionState})`); setState(`Músico ${p.n} não conectou`, 'bad'); } }, 15000);
+}
+$('#bScanAns').onclick = () => scan('Aponte para o QR do músico', hostAnswer);
+function renderPeers() {
+  $('#peers').innerHTML = peers.map(p => `<div class="peer">Músico ${p.n}: <b class="${p.st === 'conectado' ? 'ok' : 'bad'}">${p.st}</b>${p.rtt != null ? ` · resposta em ${p.rtt} ms` : ''}</div>`).join('');
+}
+const open = () => peers.filter(p => p.dc.readyState === 'open');
+['1. Primeira', '2. Segunda', '3. Terceira', 'Fim'].forEach(name => {
+  const b = document.createElement('button'); b.className = 'sec'; b.textContent = name;
+  b.onclick = () => { for (const p of open()) p.dc.send(JSON.stringify({ t: 'song', name, at: Date.now() })); log(`enviado "${name}" para ${open().length}`); };
+  $('#songBtns').appendChild(b);
+});
+setInterval(() => { for (const p of open()) p.dc.send(JSON.stringify({ t: 'ping', at: Date.now() })); }, 2000);
+$('#bBig').onclick = async () => { // simula mandar o setlist com as cifras, em pedaços de 16 KB
+  const body = 'x'.repeat(300 * 1024), CH = 16 * 1024;
+  for (const p of open()) {
+    const t = Date.now();
+    p.dc.send(JSON.stringify({ t: 'big0', size: body.length, at: t }));
+    for (let i = 0; i < body.length; i += CH) {
+      while (p.dc.bufferedAmount > 1024 * 1024) await new Promise(r => setTimeout(r, 20));
+      p.dc.send(body.slice(i, i + CH));
+    }
+  }
+  log('300 KB enviados');
+};
+
+/* ---------- músico ---------- */
+let gpc = null;
+$('#bGuest').onclick = () => { $('#pick').hidden = true; $('#guest').hidden = false; log('papel: músico'); };
+async function guestOffer(code) {
+  const m = await unpack(code);
+  if (m.t !== 'o') return alert('Este QR não é do iPad.');
+  log(`oferta do iPad: ${candSummary(m.s)}`);
+  gpc = new RTCPeerConnection(RTC); watch(gpc, 'músico');
+  gpc.ondatachannel = e => {
+    const dc = e.channel; let big = null;
+    dc.onopen = () => { log('canal aberto ✔'); setState('Conectado ao iPad', 'ok'); $('#gLive').hidden = false; $('#qrBox').hidden = true; $('#gStep').textContent = 'Conectado! Deixe esta tela aberta.'; };
+    dc.onclose = () => { log('canal fechado'); setState('Desconectado do iPad', 'bad'); };
+    dc.onmessage = ev => {
+      if (big) { big.got += ev.data.length; if (big.got >= big.size) { const ms = Date.now() - big.t; dc.send(JSON.stringify({ t: 'got', kb: Math.round(big.size / 1024), ms })); $('#gInfo').textContent = `Recebeu ${Math.round(big.size / 1024)} KB em ${ms} ms`; log(`recebeu ${big.size} bytes em ${ms} ms`); big = null; } return; }
+      const m = JSON.parse(ev.data);
+      if (m.t === 'ping') dc.send(JSON.stringify({ t: 'pong', at: m.at }));
+      else if (m.t === 'song') { $('#big').textContent = m.name; log(`música: ${m.name}`); }
+      else if (m.t === 'big0') big = { size: m.size, got: 0, t: Date.now() };
+    };
+  };
+  await gpc.setRemoteDescription({ type: 'offer', sdp: m.s });
+  await gpc.setLocalDescription(await gpc.createAnswer());
+  await gathered(gpc);
+  const sdp = gpc.localDescription.sdp;
+  log(`resposta: ${candSummary(sdp)}`);
+  showQr('Mostre este QR para o iPad', await pack('a', sdp), 'Passo 2 de 2');
+  $('#gStep').textContent = 'Agora o iPad lê o QR abaixo.';
+  setState('Aguardando o iPad ler…');
+}
+$('#bScanOffer').onclick = () => scan('Aponte para o QR do iPad', guestOffer);
+
+/* ---------- troca por texto ---------- */
+$('#bCopy').onclick = async () => { try { await navigator.clipboard.writeText($('#myCode').value); log('código copiado'); } catch { $('#myCode').select(); } };
+$('#bUseCode').onclick = () => {
+  const c = $('#theirCode').value; if (!c.trim()) return;
+  if (!$('#host').hidden) hostAnswer(c); else if (!$('#guest').hidden) guestOffer(c); else alert('Escolha primeiro: iPad ou banda.');
+};
+$('#bReport').onclick = async () => {
+  const txt = LOG.join('\n');
+  try { await navigator.clipboard.writeText(txt); alert('Relatório copiado. Cole na conversa com o Claude.'); }
+  catch { const t = $('#myCode'); t.value = txt; t.select(); alert('Não deu para copiar sozinho: o relatório está na caixa de código, copie de lá.'); }
+};
+</script>
+</body>
+</html>
