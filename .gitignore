@@ -8,3 +8,11 @@ ruvector.db
 
 # cache do wrangler (Cloudflare)
 worker/.wrangler/
+
+# modo retiro: autoridade de certificados local (chave privada!) e cache do wrangler na raiz
+scripts/retiro/dados/
+.wrangler/
+
+# chaves e certificados nunca entram no repositório
+*.key
+*.pem

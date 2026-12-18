@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<!-- sem manifest de propósito: "Adicionar à Tela de Início" precisa abrir ESTA página (e não o app),
+     em tela cheia, para o teste valer como o app instalado -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Teste PC">
+<title>Teste: ensaio pelo PC da rede</title>
+<!-- Teste de viabilidade do "modo retiro" com o PC como servidor: esta página (https, GitHub Pages)
+     tenta falar com o PC da rede local por HTTPS e WebSocket seguro (wss), o que só funciona se o
+     iPad confiar no certificado do PC (scripts/retiro/servidor-teste.js). Página isolada: não toca
+     nos dados do app. -->
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --ink:#1b1c22; --muted:#5d6070; --acc:#3626ce; --ok:#1f7a35; --bad:#b3261e; --bd:#dfe1e8; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111216; --card:#1c1d24; --ink:#ececf1; --muted:#a2a5b4; --acc:#a9a2ff; --ok:#6fd58a; --bad:#ff8a80; --bd:#30323d; } }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); padding:16px 16px calc(24px + env(safe-area-inset-bottom)); }
+h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 8px; }
+.muted { color:var(--muted); font-size:14px; }
+.card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:14px; margin:12px 0; }
+button { font:inherit; font-weight:600; border:0; border-radius:11px; padding:12px 16px; min-height:46px; background:var(--acc); color:#fff; cursor:pointer; }
+@media (prefers-color-scheme: dark) { button { color:#111216; } }
+button.sec { background:transparent; color:var(--acc); border:1.5px solid var(--acc); }
+button:disabled { opacity:.45; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+input[type=text] { flex:1 1 180px; min-width:0; font:inherit; min-height:46px; border-radius:11px; border:1px solid var(--bd); background:var(--bg); color:var(--ink); padding:10px 12px; }
+textarea { width:100%; min-height:90px; font:12px ui-monospace,monospace; border-radius:10px; border:1px solid var(--bd); background:var(--bg); color:var(--ink); padding:8px; margin-top:8px; }
+.st { font-weight:700; } .ok { color:var(--ok); } .bad { color:var(--bad); }
+.teste { display:flex; gap:10px; border-top:1px solid var(--bd); padding:10px 0; }
+.teste:first-of-type { border-top:0; }
+.teste .ic { flex:0 0 26px; font-size:20px; font-weight:800; line-height:1.2; text-align:center; }
+.teste .tt { font-weight:600; }
+.teste .dt { font-size:14px; color:var(--muted); overflow-wrap:anywhere; }
+.teste .dica { font-size:14px; margin-top:4px; }
+.teste .dica ul { margin:4px 0 0; padding-left:20px; } .teste .dica li { margin:3px 0; }
+.teste .perigo { margin-top:6px; padding:10px 12px; border-radius:10px; background:var(--bad); color:#fff; font-weight:700; }
+@media (prefers-color-scheme: dark) { .teste .perigo { color:#111216; } }
+#modo { font-size:14px; font-weight:600; }
+#log { font:12px/1.4 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; background:var(--bg); border-radius:10px; padding:8px; }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<h1>Teste: ensaio pelo PC da rede</h1>
+<p class="muted">Confere se este aparelho consegue falar com o PC do ensaio pela rede local. Antes, instale o certificado do PC (abra <b>http://<span id="exIp">IP-do-PC</span>:8080</b> no Safari e siga os passos).</p>
+<p class="muted"><b>Para valer como o app instalado:</b> depois de passar aqui no Safari, toque em Compartilhar → <b>“Adicionar à Tela de Início”</b>, abra pelo ícone novo e repita o teste por lá.</p>
+<p id="modo"></p>
+
+<div class="card">
+  <h2>Endereço do PC</h2>
+  <div class="row">
+    <input type="text" id="ip" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex.: 192.168.0.10" aria-label="Endereço do PC">
+    <button id="bTestar">Testar</button>
+  </div>
+  <p class="muted" id="alvo" style="margin:8px 0 0">É o número que aparece na janela do servidor no PC.</p>
+</div>
+
+<div class="card">
+  <h2>Resultado</h2>
+  <div class="row"><span class="st" id="state">Ainda não testou</span></div>
+  <div class="teste" id="tA"><div class="ic">·</div><div><div class="tt">1. Pedido seguro ao PC (https)</div><div class="dt">—</div><div class="dica" hidden></div></div></div>
+  <div class="teste" id="tB"><div class="ic">·</div><div><div class="tt">2. Canal ao vivo (WebSocket seguro)</div><div class="dt">—</div><div class="dica" hidden></div></div></div>
+  <div class="teste" id="tC"><div class="ic">·</div><div><div class="tt">3. Reconexão (fecha e reabre 3 vezes)</div><div class="dt">—</div><div class="dica" hidden></div></div></div>
+  <div class="teste" id="tD"><div class="ic">·</div><div><div class="tt">4. O aparelho respeita o limite do certificado</div><div class="dt">—</div><div class="dica" hidden></div></div></div>
+</div>
+
+<div class="card">
+  <h2>Diagnóstico</h2>
+  <div id="log"></div>
+  <div class="row" style="margin-top:8px"><button id="bReport" class="sec">Copiar relatório</button></div>
+  <textarea id="relato" readonly hidden></textarea>
+</div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const T0 = Date.now();
+const LOG = [];
+function log(msg) {
+  const line = `${((Date.now() - T0) / 1000).toFixed(1).padStart(6)}s  ${msg}`;
+  LOG.push(line);
+  const el = $('#log'); el.textContent = LOG.join('\n'); el.scrollTop = el.scrollHeight;
+}
+function setState(txt, cls) { const el = $('#state'); el.textContent = txt; el.className = 'st ' + (cls || ''); }
+window.addEventListener('error', e => log('ERRO ' + e.message));
+window.addEventListener('unhandledrejection', e => log('ERRO ' + (e.reason?.message || e.reason)));
+
+/* ---------- onde a página está rodando ---------- */
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+$('#modo').textContent = STANDALONE
+  ? 'Rodando como app da Tela de Início ✔ (este é o teste que vale)'
+  : 'Rodando no navegador (depois repita pelo ícone da Tela de Início)';
+log(`aparelho: ${navigator.userAgent}`);
+log(`página: ${location.origin}${location.pathname} · modo: ${STANDALONE ? 'app da Tela de Início (standalone)' : 'navegador'} · online: ${navigator.onLine}`);
+if (location.protocol !== 'https:') log('aviso: página fora de https — não reproduz a trava do app publicado (conteúdo misto)');
+
+/* ---------- endereço ---------- */
+const CHAVE = 'pcTeste.endereco'; // chave própria: não mexe em nada do app
+const PORTA = 8443;
+/* aceita "192.168.0.10", "192.168.0.10:8443", "https://192.168.0.10:8443/ping"… devolve host[:porta] */
+function limpar(txt) {
+  let s = String(txt || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/[\/?#].*$/, '').replace(/,/g, '.').replace(/\s+/g, '');
+  if (!/^[a-z0-9.-]+(:\d{1,5})?$/i.test(s)) return '';
+  return s;
+}
+const comPorta = e => (/:\d+$/.test(e) ? e : `${e}:${PORTA}`);
+let guardado = ''; try { guardado = localStorage.getItem(CHAVE) || ''; } catch {}
+let doHash = ''; try { doHash = limpar(decodeURIComponent(location.hash.slice(1))); } catch {} // "#%" faz o decode lançar
+$('#ip').value = doHash || limpar(guardado);
+if ($('#ip').value) $('#exIp').textContent = $('#ip').value.replace(/:\d+$/, '');
+log(`endereço inicial: ${$('#ip').value || '(vazio)'}${doHash ? ' (veio do link)' : guardado ? ' (guardado)' : ''}`);
+
+/* ---------- mostrar resultado ---------- */
+function marca(id, estado, detalhe, dica) {
+  const el = $(id);
+  const ic = el.querySelector('.ic');
+  ic.textContent = { ok: '✔', bad: '✘', run: '…', skip: '–', idle: '·' }[estado];
+  ic.className = 'ic ' + (estado === 'ok' ? 'ok' : estado === 'bad' ? 'bad' : '');
+  el.querySelector('.dt').textContent = detalhe || '—';
+  const d = el.querySelector('.dica');
+  d.hidden = !dica; d.innerHTML = dica || '';
+}
+/* O navegador não conta POR QUE a conexão falhou (certificado, rede…): dá para separar pelo tempo.
+ * Certificado recusado falha em milissegundos (o PC respondeu); PC inalcançável demora ou estoura o tempo. */
+const RAPIDO_MS = 1500;
+function explicar(ms, estourou, host) {
+  const cert = `<li><b>Certificado não instalado ou sem confiança ligada.</b> No aparelho, abra <b>http://${host}:8080</b> no Safari e siga os passos — o que mais se esquece é o último: Ajustes › Geral › Sobre › <b>Ajustes de Confiança de Certificado</b> e ligar a chave. Se o servidor do PC criou uma autoridade nova (apagaram a pasta “dados”), é preciso instalar de novo.</li>`;
+  const parado = `<li><b>Servidor parado no PC</b>, ou o endereço mudou: confira o número na janela do servidor.</li>`;
+  const rede = `<li><b>PC em outra rede.</b> O aparelho e o PC precisam estar no mesmo Wi-Fi/roteador (rede de convidados e dados móveis não servem), e o endereço tem que ser o que aparece na janela do servidor.</li>`;
+  const fw = `<li><b>Firewall do Windows bloqueando.</b> No PC, permita o “Node.js” no firewall para o tipo da rede em uso (privada ou pública), ou libere as portas 8443 e 8080.</li>`;
+  if (estourou || ms > RAPIDO_MS) return `Sem resposta do PC (${estourou ? 'esgotou o tempo' : ms + ' ms'}). O mais provável:<ul>${rede}${fw}${parado}</ul>`;
+  return `O PC respondeu, mas a conexão segura foi recusada em ${ms} ms. O mais provável:<ul>${cert}${parado}${fw}</ul>`;
+}
+
+/* ---------- (a) fetch https ---------- */
+async function testeFetch(end) {
+  const url = `https://${end}/ping`;
+  const t = performance.now();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+    const j = await res.json();
+    const ms = Math.round(performance.now() - t);
+    if (!res.ok || !j.ok) throw new Error(`resposta inesperada (HTTP ${res.status})`);
+    const defasagem = Math.round(j.agora - Date.now());
+    log(`fetch ${url}: OK em ${ms} ms · ips do PC: ${(j.ips || []).join(', ')} · relógio do PC ${defasagem >= 0 ? '+' : ''}${defasagem} ms`);
+    return { ok: true, ms, detalhe: `Respondeu em ${ms} ms (PC: ${(j.ips || []).join(', ')})` };
+  } catch (e) {
+    const ms = Math.round(performance.now() - t), estourou = e.name === 'AbortError';
+    log(`fetch ${url}: FALHOU em ${ms} ms · ${e.name}: ${e.message}`);
+    return { ok: false, ms, estourou, detalhe: `Falhou em ${ms} ms (${estourou ? 'sem resposta' : e.message})` };
+  } finally { clearTimeout(timer); }
+}
+
+/* ---------- (d) limite do certificado ---------- */
+/* A porta 8444 do PC usa um certificado da MESMA autoridade, mas que também diz valer para
+ * example.com — coisa que a autoridade é proibida de assinar. Aqui o certo é FALHAR: prova que o
+ * aparelho aplica a restrição e que o certificado instalado não serve para sites da internet. */
+const PORTA_PROVA = 8444;
+async function testeLimite(host) {
+  const url = `https://${host}:${PORTA_PROVA}/ping`;
+  const t = performance.now();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+    const ms = Math.round(performance.now() - t);
+    log(`limite ${url}: CONECTOU em ${ms} ms (HTTP ${res.status}) — o aparelho ACEITOU o certificado proibido`);
+    return { aceitou: true, ms };
+  } catch (e) {
+    const ms = Math.round(performance.now() - t), estourou = e.name === 'AbortError';
+    log(`limite ${url}: recusado/falhou em ${ms} ms · ${e.name}: ${e.message}`);
+    return { aceitou: false, ms, semResposta: estourou || ms > RAPIDO_MS };
+  } finally { clearTimeout(timer); }
+}
+
+/* ---------- (b)/(c) WebSocket ---------- */
+/* abre, espera o "ola", manda `n` mensagens e mede a ida e volta de cada eco; fecha no fim */
+function sessaoWs(end, n, rotulo) {
+  return new Promise(resolve => {
+    const url = `wss://${end}/ws`;
+    const t = performance.now();
+    const r = { ok: false, abriuMs: null, ola: null, idas: [], erro: '', estourou: false };
+    let ws, fim = false, enviados = 0, tEnvio = 0;
+    const acabar = (ok, erro) => {
+      if (fim) return; fim = true; clearTimeout(timer);
+      r.ok = ok; r.erro = erro || ''; r.ms = Math.round(performance.now() - t);
+      try { ws.close(1000); } catch {}
+      resolve(r);
+    };
+    const timer = setTimeout(() => { r.estourou = r.abriuMs === null; acabar(false, r.abriuMs === null ? 'sem resposta' : 'o eco não voltou'); }, 8000);
+    const mandar = () => { tEnvio = performance.now(); ws.send(JSON.stringify({ t: 'teste', seq: ++enviados, at: Date.now() })); };
+    try { ws = new WebSocket(url); } catch (e) { log(`${rotulo} ${url}: ${e.name}: ${e.message}`); acabar(false, e.message); return; }
+    ws.onopen = () => { r.abriuMs = Math.round(performance.now() - t); };
+    ws.onmessage = ev => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.t === 'ola') { r.ola = m; mandar(); }
+      else if (m.t === 'eco' && m.seq === enviados) {
+        r.idas.push(Math.round((performance.now() - tEnvio) * 10) / 10);
+        if (enviados < n) mandar(); else acabar(true);
+      }
+    };
+    ws.onerror = () => { if (r.abriuMs === null) r.erro = 'não conectou'; };
+    ws.onclose = ev => acabar(false, r.erro || `fechou antes da hora (código ${ev.code})`);
+  }).then(r => {
+    const media = r.idas.length ? (r.idas.reduce((a, b) => a + b, 0) / r.idas.length).toFixed(1) : '-';
+    log(`${rotulo}: ${r.ok ? 'OK' : 'FALHOU (' + r.erro + ')'} · total ${r.ms} ms · abriu em ${r.abriuMs ?? '-'} ms · conectados no PC: ${r.ola?.n ?? '-'} · ida e volta: [${r.idas.join(', ')}] ms (média ${media})`);
+    r.media = media;
+    return r;
+  });
+}
+const pausa = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------- roteiro ---------- */
+let rodando = false;
+async function testar() {
+  if (rodando) return;
+  const limpo = limpar($('#ip').value);
+  if (!limpo) { setState('Digite o endereço do PC (ex.: 192.168.0.10)', 'bad'); $('#ip').focus(); return; }
+  const end = comPorta(limpo), host = limpo.replace(/:\d+$/, '');
+  $('#ip').value = limpo; $('#exIp').textContent = host;
+  try { localStorage.setItem(CHAVE, limpo); } catch {}
+  try { history.replaceState(null, '', '#' + limpo); } catch {} // o ícone da Tela de Início guarda o endereço
+  rodando = true; $('#bTestar').disabled = true;
+  $('#alvo').textContent = `Testando https://${end} e wss://${end}`;
+  setState('Testando…');
+  for (const id of ['#tA', '#tB', '#tC', '#tD']) marca(id, 'idle');
+  log(`--- teste em ${end} · ${new Date().toLocaleString('pt-BR')} · online: ${navigator.onLine}`);
+
+  marca('#tA', 'run', 'pedindo…');
+  const a = await testeFetch(end);
+  marca('#tA', a.ok ? 'ok' : 'bad', a.detalhe, a.ok ? '' : explicar(a.ms, a.estourou, host));
+
+  marca('#tB', 'run', 'conectando…');
+  const b = await sessaoWs(end, 5, 'websocket');
+  marca('#tB', b.ok ? 'ok' : 'bad',
+    b.ok ? `Conectou em ${b.abriuMs} ms; ida e volta média de ${b.media} ms em ${b.idas.length} mensagens` : `Falhou em ${b.ms} ms (${b.erro})`,
+    b.ok ? '' : b.abriuMs !== null ? 'Conectou, mas a troca de mensagens não se completou: o servidor do PC pode ter sido fechado no meio do teste.'
+      : a.ok ? 'O pedido https passou, mas o canal ao vivo não abriu: algo no caminho (antivírus, proxy, rede do local) pode estar barrando WebSocket.'
+        : explicar(b.ms, b.estourou, host));
+
+  let cOk = 0; const tempos = [];
+  if (!b.ok) marca('#tC', 'skip', 'Não testado: o canal ao vivo não abriu.');
+  else {
+    for (let i = 1; i <= 3; i++) {
+      marca('#tC', 'run', `reconexão ${i} de 3…`);
+      await pausa(300);
+      const c = await sessaoWs(end, 1, `reconexão ${i}/3`);
+      if (c.ok) { cOk++; tempos.push(c.abriuMs); }
+    }
+    marca('#tC', cOk === 3 ? 'ok' : 'bad',
+      cOk === 3 ? `Reabriu 3 de 3 (${tempos.join(', ')} ms para conectar)` : `Reabriu só ${cOk} de 3`,
+      cOk === 3 ? '' : 'A conexão cai ao reabrir: Wi-Fi fraco/instável entre o aparelho e o PC, ou o servidor foi fechado durante o teste.');
+  }
+
+  /* (d) só prova alguma coisa se (a) passou: aí sabemos que o PC responde e que a autoridade está confiada */
+  let d = null, dTxt = 'não testado';
+  if (!a.ok) marca('#tD', 'skip', 'Não testado: só vale depois que o pedido seguro (1) passar.');
+  else if (/:\d+$/.test(limpo) && !limpo.endsWith(':' + PORTA)) marca('#tD', 'skip', 'Não testado: endereço com porta diferente da padrão.');
+  else {
+    marca('#tD', 'run', 'tentando um certificado proibido…');
+    d = await testeLimite(host);
+    if (d.aceitou) {
+      dTxt = '✘ ACEITOU certificado proibido';
+      marca('#tD', 'bad', `Conectou em ${d.ms} ms num certificado que deveria ser recusado.`,
+        '<div class="perigo">O aparelho aceitou um certificado para example.com — não use este certificado; remova o perfil em Ajustes (Geral › VPN e Gerenciamento de Dispositivo).</div>');
+    } else if (d.semResposta) {
+      dTxt = 'sem resposta (não prova)';
+      marca('#tD', 'skip', `Sem resposta na porta ${PORTA_PROVA} (${d.ms} ms): não dá para concluir.`,
+        `O servidor do PC pode ser de uma versão sem a porta de prova, ou o firewall do Windows libera a 8443 mas não a ${PORTA_PROVA}.`);
+    } else {
+      dTxt = '✔ recusou';
+      marca('#tD', 'ok', `Recusou, como deve (${d.ms} ms): o certificado instalado não serve para sites da internet.`);
+    }
+  }
+
+  const tudo = a.ok && b.ok && cOk === 3 && !!d && !d.aceitou && !d.semResposta;
+  const perigo = !!d && d.aceitou;
+  setState(perigo ? 'ATENÇÃO: o aparelho aceitou um certificado proibido — veja o item 4'
+    : tudo ? (STANDALONE ? 'Passou em tudo, como app da Tela de Início ✔' : 'Passou em tudo no navegador ✔ — agora repita pela Tela de Início')
+      : a.ok && b.ok && cOk === 3 ? 'A conexão passou, mas o item 4 ficou sem conclusão — veja abaixo'
+        : 'Não passou — veja abaixo o que conferir', tudo ? 'ok' : 'bad');
+  log(`resultado: https ${a.ok ? '✔' : '✘'} · websocket ${b.ok ? '✔' : '✘'} · reconexão ${b.ok ? cOk + '/3' : 'não testada'} · limite do certificado: ${dTxt} · modo ${STANDALONE ? 'standalone' : 'navegador'}`);
+  rodando = false; $('#bTestar').disabled = false;
+}
+$('#bTestar').onclick = testar;
+$('#ip').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#ip').blur(); testar(); } });
+
+$('#bReport').onclick = async () => {
+  const txt = LOG.join('\n');
+  try { await navigator.clipboard.writeText(txt); alert('Relatório copiado. Cole na conversa com o Claude.'); }
+  catch { const t = $('#relato'); t.hidden = false; t.value = txt; t.focus(); t.select(); alert('Não deu para copiar sozinho: o relatório está na caixa abaixo, copie de lá.'); }
+};
+</script>
+</body>
+</html>
