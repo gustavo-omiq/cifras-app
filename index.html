@@ -572,6 +572,7 @@ input:focus, textarea:focus {
 }
 .viewtoggle button.on { background: var(--accent); color: var(--accent-ink); }
 #plsscroll, #asscroll { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 16px 16px calc(24px + var(--safe-bottom)); }
+#asNewStatus:empty, #newSongsStatus:empty { display: none; }
 .plcards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 @media (min-width: 700px) { .plcards { grid-template-columns: repeat(3, 1fr); } }
 @media (min-width: 1000px) { .plcards { grid-template-columns: repeat(4, 1fr); } }
@@ -1252,7 +1253,12 @@ html, body { overflow-x: hidden; max-width: 100%; }
       </div>
     </div>
   </div>
-  <div id="asscroll"><div id="asSongs" class="songlist"></div>
+  <div id="asscroll">
+    <div id="asNewBox" style="margin-bottom:14px">
+      <button class="btn sm subtle" id="asNew" type="button">Procurar músicas novas</button>
+      <p class="muted" id="asNewStatus" role="status" aria-live="polite" style="margin-top:8px"></p>
+    </div>
+    <div id="asSongs" class="songlist"></div>
     <div style="margin-top:28px;text-align:center"><button class="btn sm danger" id="asDelete">Apagar artista</button></div>
   </div>
 </div>
@@ -1440,7 +1446,14 @@ html, body { overflow-x: hidden; max-width: 100%; }
       <h2>Biblioteca</h2>
       <p class="muted" style="margin-bottom:8px">Baixa de novo, do CifraClub, todas as cifras importadas de lá, começando pelas mais recentes — útil quando a cifra original recebe correções ou veio incompleta. Tom transposto, favoritas e capotraste são preservados; pode cancelar a qualquer momento.</p>
       <button class="btn" id="updateAllBtn">Atualizar cifras do CifraClub</button>
+      <label class="checkrow" style="margin-top:8px;border:none;padding-left:0">
+        <input type="checkbox" id="updateAlsoNewChk">
+        <span>Ao atualizar, procurar também músicas novas dos artistas</span>
+      </label>
       <p class="muted" id="updateAllStatus" style="margin-top:8px"></p>
+      <p class="muted" style="margin:16px 0 8px">Confere no CifraClub se os artistas da sua biblioteca têm músicas que você ainda não tem e importa todas elas (depois de confirmar). Músicas que você apagou não voltam.</p>
+      <button class="btn" id="newSongsBtn">Procurar músicas novas dos artistas</button>
+      <p class="muted" id="newSongsStatus" role="status" aria-live="polite" style="margin-top:8px"></p>
       <p class="muted" style="margin:16px 0 8px">Busca de novo a foto de cada artista: preenche as que faltam e troca as que mudaram no CifraClub. Não mexe nas cifras.</p>
       <button class="btn" id="updateImgsBtn">Atualizar fotos dos artistas</button>
       <p class="muted" id="updateImgsStatus" style="margin-top:8px"></p>
@@ -1527,7 +1540,11 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <div id="bandaConnOn" hidden>
           <p style="margin-bottom:8px;font-weight:600;color:var(--ok)">Conectado à biblioteca da banda ✓</p>
           <p class="muted" style="margin-bottom:8px">Nas opções de uma playlist, <b>Enviar para a banda</b> manda a playlist com as cifras e os tons. A sincronização desta biblioteca continua separada.</p>
-          <button class="btn sm ghost" id="bandaConnOffBtn">Desconectar</button>
+          <p class="muted" style="margin-bottom:8px">Ou mande tudo de uma vez — todas as cifras e playlists daqui. Nada na banda é apagado, e o que é enviado não volta para cá.</p>
+          <div class="row">
+            <button class="btn sm" id="bandaSendAll">Enviar toda a biblioteca para a banda</button>
+            <button class="btn sm ghost" id="bandaConnOffBtn">Desconectar</button>
+          </div>
         </div>
       </div>
     </div>
@@ -2602,6 +2619,7 @@ function renderArtistScreen() {
   const list = $('#asSongs');
   list.innerHTML = '';
   for (const s of songs) list.appendChild(songRow(s));
+  asNewUi();
 }
 $('#asBack').addEventListener('click', closeArtistScreen);
 /* Apagar o artista inteiro: o mesmo que "Excluir" faz numa cifra (lápide para o sync, sai do
@@ -2622,6 +2640,7 @@ async function deleteArtist(key) {
   if (!confirm(msg)) return;
   const ts = now();
   for (const id of ids) TOMBS[id] = ts;
+  ccTomb(songs, ts); // "Procurar músicas novas" não traz de volta
   await setSetting('tombstones', TOMBS);
   markDirty('songs');
   await dbWriteRaw('songs', [], [...ids]);
@@ -3157,6 +3176,7 @@ function stepPlaylist(d) {
 $('#vDelete').addEventListener('click', async () => {
   const s = vSong(); if (!s) return;
   if (!confirm(`Excluir "${s.title}" da biblioteca?`)) return;
+  ccTomb([s]); // "Procurar músicas novas" não traz de volta (gravada junto com a lápide abaixo)
   await addTombstone(s.id);
   await dbDel('songs', s.id);
   for (const p of PLAYLISTS) {
@@ -4424,6 +4444,7 @@ let updateAllRunning = false, updateAllCancel = false, updateAllCtl = null;
 $('#updateAllBtn').addEventListener('click', async () => {
   const btn = $('#updateAllBtn'), status = $('#updateAllStatus');
   if (updateAllRunning) { updateAllCancel = true; updateAllCtl?.abort(); return; } // aborta também o download em curso
+  if (NEWS.running) return toast('Espere a busca de músicas novas terminar');
   const all = SONGS.filter(s => s.artistSlug && s.songSlug);
   const edited = all.filter(s => s.edited).length; // editadas à mão: não baixa por cima
   const hasPrincipal = new Set(all.filter(s => !s.versionSlug).map(s => s.artistSlug + '/' + s.songSlug));
@@ -4452,8 +4473,138 @@ $('#updateAllBtn').addEventListener('click', async () => {
     + (failed.length ? `, ${failed.length} falharam: ${failed.slice(0, 8).join(', ')}${failed.length > 8 ? '…' : ''}` : '')
     + (updateAllCancel ? ' (cancelado)' : '');
   btn.textContent = 'Atualizar cifras do CifraClub';
+  const cancelled = updateAllCancel;
   updateAllRunning = false; updateAllCtl = null;
   rerenderLists();
+  if (UPDATE_ALSO_NEW && !cancelled) scanNewSongs(); // caixinha: emenda a busca de músicas novas
+});
+$('#updateAlsoNewChk').addEventListener('change', async e => {
+  UPDATE_ALSO_NEW = e.target.checked;
+  await setSetting('updateAlsoNew', UPDATE_ALSO_NEW);
+});
+
+/* ---- músicas novas dos artistas da biblioteca ----
+ * "Falta" = nenhuma cifra com o mesmo artistSlug+songSlug (qualquer versão) E sem lápide
+ * "cc:<artista>/<música>". Essa lápide é gravada ao excluir uma cifra do CifraClub (ou o
+ * artista inteiro) e vai pelo sync junto com as outras; as lápides antigas só têm o id
+ * (uid, não dá pra saber o slug), então só valem as exclusões feitas daqui em diante.
+ * Artista apagado inteiro não está em SONGS: nem é varrido. Importa respeitando
+ * IMPORT_VERSIONS, como a importação normal. */
+let UPDATE_ALSO_NEW = false;
+const ccTombKey = (a, s) => `cc:${a}/${s}`;
+function ccTomb(songs, ts = now()) {
+  for (const s of songs) if (s.artistSlug && s.songSlug) {
+    const k = ccTombKey(s.artistSlug, s.songSlug);
+    TOMBS[k] = Math.max(ts, TOMBS[k] || 0);
+  }
+}
+async function findNewSongs(slug, opts = {}) {
+  const html = await fetchCifraClub(artistUrl(slug), t => t.includes(`/${slug}/`), opts);
+  const { songs } = parseArtistPage(html, slug);
+  const have = new Set(SONGS.filter(s => s.artistSlug === slug).map(s => s.songSlug));
+  return songs.filter(s => !have.has(s.songSlug) && !TOMBS[ccTombKey(slug, s.songSlug)]);
+}
+const bandaAviso = () => BIBLIOTECA ? '\n\nÉ a biblioteca da banda: as músicas aparecem para todos.' : '';
+const NEWS = { running: false, cancel: false, ctl: null };
+async function scanNewSongs() {
+  const btn = $('#newSongsBtn'), status = $('#newSongsStatus');
+  if (NEWS.running) { NEWS.cancel = true; NEWS.ctl?.abort(); return; }
+  if (updateAllRunning) return toast('Espere a atualização das cifras terminar');
+  const artists = new Map(); // artistSlug → nome na biblioteca
+  for (const s of SONGS) if (s.artistSlug && s.songSlug && !artists.has(s.artistSlug)) artists.set(s.artistSlug, s.artist);
+  if (!artists.size) { status.textContent = ''; return toast('Nenhum artista do CifraClub na biblioteca'); }
+  NEWS.running = true; NEWS.cancel = false;
+  const ctl = NEWS.ctl = new AbortController();
+  btn.textContent = 'Cancelar';
+  const found = [], failed = []; // found: {slug, name, songs}
+  let k = 0;
+  try {
+    for (const [slug, name] of artists) {
+      if (NEWS.cancel) break;
+      status.textContent = `Procurando músicas novas: ${++k}/${artists.size} — ${name}`;
+      try {
+        const songs = await findNewSongs(slug, { signal: ctl.signal });
+        if (songs.length) found.push({ slug, name, songs });
+      } catch { if (NEWS.cancel) break; failed.push(name); }
+      if (k < artists.size) await sleep(700); // gentileza com o servidor
+    }
+    const falhas = failed.length ? ` Não consegui ver ${failed.length} ${plural(failed.length, 'artista', 'artistas')}: ${failed.slice(0, 8).join(', ')}${failed.length > 8 ? '…' : ''}.` : '';
+    if (NEWS.cancel) { status.textContent = `Busca cancelada (${k - 1} de ${artists.size} artistas vistos) — nada foi importado.`; return; }
+    const total = found.reduce((n, a) => n + a.songs.length, 0);
+    if (!total) { status.textContent = `Nenhuma música nova nos ${artists.size} ${plural(artists.size, 'artista', 'artistas')}.${falhas}`; return; }
+    const lista = found.slice(0, 8).map(a => `${a.name} (${a.songs.length})`).join(', ') + (found.length > 8 ? '…' : '');
+    status.textContent = `Encontrei ${total} ${plural(total, 'música nova', 'músicas novas')}.${falhas}`;
+    if (!confirm(`Encontrei ${total} ${plural(total, 'música nova', 'músicas novas')} em ${found.length} ${plural(found.length, 'artista', 'artistas')}: ${lista}. Importar todas?${bandaAviso()}`)) {
+      status.textContent = `${total} ${plural(total, 'música nova encontrada', 'músicas novas encontradas')} — nada foi importado.${falhas}`;
+      return;
+    }
+    const todas = found.flatMap(a => a.songs);
+    let ok = 0, extra = 0, i = 0;
+    const failedSongs = [];
+    for (const s of todas) {
+      if (NEWS.cancel) break;
+      status.textContent = `Importando ${++i}/${todas.length}: ${s.title}`;
+      try {
+        const r = await importOneSong(s.artistSlug, s.songSlug, { signal: ctl.signal });
+        ok++; extra += r.versions.length;
+      } catch { if (NEWS.cancel) break; failedSongs.push(s.title); }
+      if (i < todas.length) await sleep(700);
+    }
+    await reloadCache();
+    rerenderLists();
+    const resumo = `${ok} ${plural(ok, 'música nova importada', 'músicas novas importadas')}`
+      + (extra ? ` (+${extra} ${plural(extra, 'versão', 'versões')})` : '')
+      + (failedSongs.length ? `, ${failedSongs.length} ${plural(failedSongs.length, 'falhou', 'falharam')}: ${failedSongs.slice(0, 8).join(', ')}${failedSongs.length > 8 ? '…' : ''}` : '')
+      + (NEWS.cancel ? ` (cancelado, ${todas.length - ok - failedSongs.length} restantes)` : '');
+    status.textContent = `Concluído: ${resumo}.${falhas}`;
+    toast(resumo, 4000);
+  } finally {
+    NEWS.running = false; NEWS.ctl = null;
+    btn.textContent = 'Procurar músicas novas dos artistas';
+  }
+}
+$('#newSongsBtn').addEventListener('click', () => scanNewSongs());
+
+/* tela do artista: o mesmo, só para ele, importando pela fila de importação (com progresso aqui) */
+let asNewJob = null;
+function asNewUi() {
+  const songs = SONGS.filter(s => artistKey(s) === artistScreenKey);
+  const slug = songs.find(s => s.artistSlug)?.artistSlug;
+  $('#asNewBox').style.display = slug ? '' : 'none'; // só artista do CifraClub
+  const job = asNewJob;
+  const mine = job && job.slug === slug;
+  $('#asNew').textContent = mine && !job.finished ? 'Cancelar' : 'Procurar músicas novas';
+  $('#asNew').disabled = !!(mine && job.cancelled && !job.finished);
+  if (mine && !job.finished) $('#asNewStatus').textContent = `Importando ${job.done}/${job.songs.length}${job.lastTitle ? ': ' + job.lastTitle : ''}`;
+  else if (mine && job.finished) $('#asNewStatus').textContent = jobStatusText(job);
+  else if (!job || job.slug !== slug) $('#asNewStatus').textContent = '';
+  return slug;
+}
+$('#asNew').addEventListener('click', async () => {
+  const slug = asNewUi(); if (!slug) return;
+  if (asNewJob && !asNewJob.finished) { // cancelar
+    if (asNewJob.slug === slug) { asNewJob.cancelled = true; asNewJob.ctl.abort(); renderImportJobs(); asNewUi(); }
+    else toast('Espere terminar a importação do outro artista');
+    return;
+  }
+  const nome = SONGS.find(s => s.artistSlug === slug)?.artist || slug;
+  const st = $('#asNewStatus'), btn = $('#asNew');
+  btn.disabled = true;
+  st.textContent = `Procurando músicas novas de ${nome} no CifraClub…`;
+  let novas;
+  try { novas = await findNewSongs(slug); }
+  catch (e) { btn.disabled = false; st.textContent = 'Não consegui ver as músicas do artista: ' + e.message; return; }
+  btn.disabled = false;
+  if (!novas.length) { st.textContent = ''; return toast(`Você já tem todas as músicas de ${nome}`); }
+  const n = novas.length;
+  if (!confirm(`Encontrei ${n} ${plural(n, 'música', 'músicas')} de ${nome} que você não tem. Importar ${n === 1 ? 'ela' : 'todas'}?${bandaAviso()}`)) { st.textContent = ''; return; }
+  asNewJob = enqueueArtistImport(nome, novas);
+  asNewJob.slug = slug;
+  const tick = setInterval(() => {
+    if (artistScreenKey) asNewUi();
+    if (asNewJob?.finished) clearInterval(tick);
+  }, 300);
+  asNewUi();
 });
 /* atualização em lote só das fotos dos artistas (não baixa cifra nenhuma) */
 let updateImgsRunning = false, updateImgsCancel = false;
@@ -4576,7 +4727,9 @@ function mergeLibraries(localSongs, localPls, remote, localSingers = SINGERS) {
   const tombs = { ...(r.tombstones || {}) };
   for (const [id, ts] of Object.entries(TOMBS)) tombs[id] = Math.max(ts, tombs[id] || 0);
   const cut = Date.now() - 90 * 24 * 3600 * 1000; // GC de tombstones antigos
-  for (const id of Object.keys(tombs)) if (tombs[id] < cut) delete tombs[id];
+  // "cc:<artista>/<música>" (apagada de propósito) não expira: senão a busca de músicas novas
+  // traria de volta, depois de 90 dias, o que o usuário apagou
+  for (const id of Object.keys(tombs)) if (tombs[id] < cut && !id.startsWith('cc:')) delete tombs[id];
 
   const stamp = it => it.updatedAt || it.createdAt || 0;
   const mergeArr = (loc, rem) => {
@@ -4605,9 +4758,16 @@ async function applyMerged(merged) {
   const keepS = new Set(merged.songs.map(s => s.id));
   const keepP = new Set(merged.playlists.map(p => p.id));
   const fresh = (loc, it) => loc !== it && (!loc || stamp(loc) <= stamp(it));
+  const goneS = SONGS.filter(s => !keepS.has(s.id) && merged.tombstones[s.id]);
+  // apagada em outro aparelho (mesmo com versão antiga do app, que só manda a lápide do id):
+  // a lápide por slug também vale aqui, para "Procurar músicas novas" não trazer de volta
+  for (const s of goneS) if (s.artistSlug && s.songSlug) {
+    const k = ccTombKey(s.artistSlug, s.songSlug);
+    merged.tombstones[k] = Math.max(merged.tombstones[s.id], merged.tombstones[k] || 0);
+  }
   await dbWriteRaw('songs',
     merged.songs.filter(s => fresh(locS.get(s.id), s)),
-    SONGS.filter(s => !keepS.has(s.id) && merged.tombstones[s.id]).map(s => s.id));
+    goneS.map(s => s.id));
   await dbWriteRaw('playlists',
     merged.playlists.filter(p => fresh(locP.get(p.id), p)),
     PLAYLISTS.filter(p => !keepP.has(p.id) && merged.tombstones[p.id]).map(p => p.id));
@@ -5246,16 +5406,23 @@ const bandaErrMsg = e => {
   return m;
 };
 const singerNorm = n => norm(String(n || '').trim());
-/* Pura: biblioteca da banda (como veio do servidor) + playlist daqui → biblioteca nova + números.
+/* Pura: biblioteca da banda (como veio do servidor) + o que vai daqui → biblioteca nova + números.
+ * `sel` = { playlists: [...], songIds: [...cifras soltas], todosVocalistas } — a playlist avulsa
+ * manda só ela; "toda a biblioteca" manda todas as playlists e todas as cifras.
  * - cifra que já está na banda (mesmo id, ou mesma cifra do CifraClub: artista/música/versão)
  *   não é copiada de novo: a playlist passa a apontar para a da banda;
  * - cifra nova vai como está (tom/transpose incluídos), com updatedAt = agora;
- * - vocalistas pelo NOME: o da playlist que não existe na banda é criado lá; os tons por
- *   vocalista das cifras enviadas só preenchem o que falta (nunca trocam um tom da banda);
+ * - vocalistas pelo NOME: o da playlist que não existe na banda é criado lá (com
+ *   todosVocalistas, também os dos tons por vocalista das cifras); os tons por vocalista das
+ *   cifras enviadas só preenchem o que falta (nunca trocam um tom da banda);
  * - a playlist mantém o id daqui: reenviar substitui a da banda em vez de duplicar. Campos de
  *   ensaio (share/done) daqui não vão; os da banda, se houver, ficam;
  * - lápides só saem para os ids que estão sendo (re)enviados — nada é apagado. */
 function bandaPayload(remote, pl, ts) {
+  const r = bandaPayloadSel(remote, { playlists: [pl], songIds: [] }, ts);
+  return { ...r, recriada: r.plRecriadas > 0, atualizada: r.plAtualizadas > 0 };
+}
+function bandaPayloadSel(remote, sel, ts) {
   const r = remote && typeof remote === 'object' ? remote : {};
   const tombs = { ...(r.tombstones && typeof r.tombstones === 'object' ? r.tombstones : {}) };
   const songs = (Array.isArray(r.songs) ? r.songs : []).slice();
@@ -5283,19 +5450,20 @@ function bandaPayload(remote, pl, ts) {
     if (bid) vMap.set(localId, bid);
     return bid;
   };
-  for (const vid of Object.values(pl.singers || {})) mapSinger(vid, true);
+  for (const pl of sel.playlists) for (const vid of Object.values(pl.singers || {})) mapSinger(vid, true);
 
-  // cifras, na ordem da playlist
+  // cifras: as das playlists, na ordem, e depois as soltas
   const idMap = new Map();
   let novas = 0, voltas = 0, total = 0;
-  for (const id of [...new Set(pl.songIds)]) {
+  for (const id of new Set([...sel.playlists.flatMap(pl => pl.songIds), ...(sel.songIds || [])])) {
     const loc = SONG_BY_ID.get(id); if (!loc) continue;
     total++;
     let bid = idx.has(id) ? id : null;
     if (!bid && loc.artistSlug && loc.songSlug) bid = bySlug.get(`${loc.artistSlug}/${loc.songSlug}/${loc.versionSlug || ''}`) || null;
-    // tons por vocalista desta cifra, já com os ids da banda (só vocalistas que existem lá)
+    // tons por vocalista desta cifra, já com os ids da banda (vocalistas que existem lá, ou
+    // criados agora quando vai a biblioteca inteira)
     const keys = {};
-    for (const [vid, k] of Object.entries(loc.singerKeys || {})) { const b = mapSinger(vid, false); if (b) keys[b] = k; }
+    for (const [vid, k] of Object.entries(loc.singerKeys || {})) { const b = mapSinger(vid, !!sel.todosVocalistas); if (b) keys[b] = k; }
     if (bid) {
       idMap.set(id, bid);
       const i = idx.get(bid), cur = songs[i];
@@ -5315,38 +5483,47 @@ function bandaPayload(remote, pl, ts) {
     if (tombs[s.id]) voltas++; else novas++; // apagada na banda e enviada de novo: volta
     delete tombs[s.id];
     idx.set(s.id, songs.length); songs.push(s);
+    if (s.artistSlug && s.songSlug) bySlug.set(`${s.artistSlug}/${s.songSlug}/${s.versionSlug || ''}`, s.id);
     idMap.set(id, s.id);
   }
 
-  // a playlist
+  // as playlists
   const to = id => idMap.get(id);
   const remap = obj => { const o = {}; for (const [id, v] of Object.entries(obj || {})) if (to(id)) o[to(id)] = v; return o; };
-  const out = {
-    id: pl.id, name: pl.name,
-    songIds: [...new Set(pl.songIds.map(to).filter(Boolean))],
-    createdAt: pl.createdAt || ts, updatedAt: ts,
-  };
-  const keysPl = remap(pl.keys), notes = remap(pl.notes), sing = {};
-  for (const [id, vid] of Object.entries(pl.singers || {})) if (to(id) && vMap.get(vid)) sing[to(id)] = vMap.get(vid);
-  if (Object.keys(keysPl).length) out.keys = keysPl;
-  if (Object.keys(notes).length) out.notes = notes;
-  if (Object.keys(sing).length) out.singers = sing;
-  const pi = pls.findIndex(p => valid(p) && p.id === pl.id);
-  if (pi >= 0) { // reenvio: o ensaio que a banda montou nessa playlist continua
-    const old = pls[pi];
-    if (old.share) out.share = old.share;
-    if (old.done && typeof old.done === 'object') {
-      const d = {}; for (const id of out.songIds) if (old.done[id]) d[id] = old.done[id];
-      if (Object.keys(d).length) out.done = d;
+  let plNovas = 0, plRecriadas = 0, plAtualizadas = 0;
+  const plIdx = new Map(); pls.forEach((p, i) => { if (valid(p)) plIdx.set(p.id, i); });
+  for (const pl of sel.playlists) {
+    const out = {
+      id: pl.id, name: pl.name,
+      songIds: [...new Set(pl.songIds.map(to).filter(Boolean))],
+      createdAt: pl.createdAt || ts, updatedAt: ts,
+    };
+    const keysPl = remap(pl.keys), notes = remap(pl.notes), sing = {};
+    for (const [id, vid] of Object.entries(pl.singers || {})) if (to(id) && vMap.get(vid)) sing[to(id)] = vMap.get(vid);
+    if (Object.keys(keysPl).length) out.keys = keysPl;
+    if (Object.keys(notes).length) out.notes = notes;
+    if (Object.keys(sing).length) out.singers = sing;
+    const pi = plIdx.has(pl.id) ? plIdx.get(pl.id) : -1;
+    if (pi >= 0) { // reenvio: o ensaio que a banda montou nessa playlist continua
+      const old = pls[pi];
+      if (old.share) out.share = old.share;
+      if (old.done && typeof old.done === 'object') {
+        const d = {}; for (const id of out.songIds) if (old.done[id]) d[id] = old.done[id];
+        if (Object.keys(d).length) out.done = d;
+      }
+      pls[pi] = out;
+      plAtualizadas++;
+    } else {
+      plIdx.set(pl.id, pls.length); pls.push(out);
+      if (tombs[pl.id]) plRecriadas++; else plNovas++;
     }
-    pls[pi] = out;
-  } else pls.push(out);
-  const recriada = pi < 0 && !!tombs[pl.id];
-  delete tombs[pl.id];
+    delete tombs[pl.id];
+  }
 
   return {
     data: { ...r, songs, playlists: pls, singers, tombstones: tombs },
-    total, novas, voltas, recriada, novosVocalistas: novosV.map(v => v.name), atualizada: pi >= 0,
+    total, novas, voltas, novosVocalistas: novosV.map(v => v.name),
+    plTotal: sel.playlists.length, plNovas, plRecriadas, plAtualizadas,
   };
 }
 async function sendPlaylistToBanda(plId) {
@@ -5362,37 +5539,76 @@ async function sendPlaylistToBanda(plId) {
   $('#plDetailBanda').disabled = true;
   toast(`Enviando "${pl.name}" para a banda…`, 20000);
   try {
-    let { data, rev } = await bandaFetch(BANDA_CONN);
-    if (!data) throw new Error('VAZIA');
-    for (let tent = 0; tent < 4; tent++) {
-      const ts = now();
-      const r = bandaPayload(data, pl, ts);
-      const res = await fetch(`${BANDA_CONN.url}/sync`, {
-        method: 'PUT', headers: { ...bandaHeaders(BANDA_CONN), 'X-Base-Rev': String(rev) },
-        body: JSON.stringify(r.data), signal: syncSignal(),
-      });
-      if (res.status === 409) { // alguém da banda gravou no meio: refaz sobre a versão nova
-        ({ data, rev } = await readSyncBody(res, rev));
-        if (!data) throw new Error('VAZIA');
-        continue;
-      }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      toast(`Playlist "${pl.name}" ${r.recriada ? 'recriada na' : 'enviada para a'} banda: ${r.total} ${plural(r.total, 'cifra', 'cifras')} (${r.novas} ${plural(r.novas, 'nova', 'novas')}`
-        + (r.voltas ? `, ${r.voltas} de volta — ${plural(r.voltas, 'tinha', 'tinham')} sido ${plural(r.voltas, 'apagada', 'apagadas')} na banda` : '') + ')'
-        + (r.novosVocalistas.length ? ` — ${plural(r.novosVocalistas.length, 'vocalista criado', 'vocalistas criados')}: ${r.novosVocalistas.join(', ')}` : ''), 6000);
-      return true;
-    }
-    throw new Error('a biblioteca da banda mudou várias vezes durante o envio — tente de novo');
+    const r = await bandaPut((data, ts) => bandaPayload(data, pl, ts));
+    toast(`Playlist "${pl.name}" ${r.recriada ? 'recriada na' : 'enviada para a'} banda: ${r.total} ${plural(r.total, 'cifra', 'cifras')} (${r.novas} ${plural(r.novas, 'nova', 'novas')}`
+      + (r.voltas ? `, ${r.voltas} de volta — ${plural(r.voltas, 'tinha', 'tinham')} sido ${plural(r.voltas, 'apagada', 'apagadas')} na banda` : '') + ')'
+      + (r.novosVocalistas.length ? ` — ${plural(r.novosVocalistas.length, 'vocalista criado', 'vocalistas criados')}: ${r.novosVocalistas.join(', ')}` : ''), 6000);
+    return true;
   } catch (e) {
-    toast(e.message === 'VAZIA'
-      ? 'Não há biblioteca da banda no servidor com essa chave — confira o convite (o app da banda precisa ter sincronizado ao menos uma vez)'
-      : 'Erro ao enviar para a banda: ' + bandaErrMsg(e), 6000);
+    toast(bandaFailMsg(e), 6000);
   } finally {
     bandaSending = false;
     $('#plDetailBanda').disabled = false;
   }
 }
 $('#plDetailBanda').addEventListener('click', () => sendPlaylistToBanda(plDetailId));
+/* GET da banda + PUT com X-Base-Rev; no 409 (alguém da banda gravou no meio) refaz a
+ * montagem sobre a versão nova. montar(dadosDaBanda, agora) → { data, ...números } */
+async function bandaPut(montar) {
+  let { data, rev } = await bandaFetch(BANDA_CONN);
+  if (!data) throw new Error('VAZIA');
+  for (let tent = 0; tent < 4; tent++) {
+    const r = montar(data, now());
+    const res = await fetch(`${BANDA_CONN.url}/sync`, {
+      method: 'PUT', headers: { ...bandaHeaders(BANDA_CONN), 'X-Base-Rev': String(rev) },
+      body: JSON.stringify(r.data), signal: syncSignal(),
+    });
+    if (res.status === 409) {
+      ({ data, rev } = await readSyncBody(res, rev));
+      if (!data) throw new Error('VAZIA');
+      continue;
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return r;
+  }
+  throw new Error('a biblioteca da banda mudou várias vezes durante o envio — tente de novo');
+}
+const bandaFailMsg = e => e.message === 'VAZIA'
+  ? 'Não há biblioteca da banda no servidor com essa chave — confira o convite (o app da banda precisa ter sincronizado ao menos uma vez)'
+  : 'Erro ao enviar para a banda: ' + bandaErrMsg(e);
+/* "Enviar toda a biblioteca para a banda": todas as playlists e todas as cifras daqui, com as
+ * mesmas regras do envio de uma playlist (só de ida, sem duplicar, sem apagar nada lá). */
+async function sendLibraryToBanda() {
+  if (!BANDA_CONN) { openSettingsAt('#bandaConn'); return toast('Primeiro conecte esta biblioteca à da banda: cole o link do convite da banda aqui', 6000); }
+  if (!navigator.onLine) return toast('Sem internet — o envio para a banda precisa de conexão', 4000);
+  if (bandaSending) return toast('Já enviando…');
+  const n = SONGS.length, k = PLAYLISTS.length;
+  if (!n && !k) return toast('A biblioteca pessoal está vazia');
+  const vozes = new Set();
+  for (const p of PLAYLISTS) for (const v of Object.values(p.singers || {})) vozes.add(v);
+  for (const s of SONGS) for (const v of Object.keys(s.singerKeys || {})) vozes.add(v);
+  const nv = SINGERS.filter(v => vozes.has(v.id)).length;
+  if (!confirm(`Enviar para a banda ${n === 1 ? 'a cifra' : `as ${n} cifras`} e ${k} ${plural(k, 'playlist', 'playlists')}`
+    + (nv ? ` (e ${nv} ${plural(nv, 'vocalista', 'vocalistas')})` : '') + ' da sua biblioteca pessoal?'
+    + '\n\nVão também as músicas que são só suas — todos da banda vão ver. Nada na banda é apagado.')) return;
+  bandaSending = true;
+  const btn = $('#bandaSendAll');
+  btn.disabled = true; btn.textContent = 'Enviando…';
+  try {
+    const r = await bandaPut((data, ts) => bandaPayloadSel(data, { playlists: PLAYLISTS, songIds: SONGS.map(s => s.id), todosVocalistas: true }, ts));
+    const plNovas = r.plNovas + r.plRecriadas;
+    toast(`Biblioteca enviada para a banda: ${r.total} ${plural(r.total, 'cifra', 'cifras')} (${r.novas} ${plural(r.novas, 'nova', 'novas')}`
+      + (r.voltas ? `, ${r.voltas} de volta` : '') + `), ${r.plTotal} ${plural(r.plTotal, 'playlist', 'playlists')} (${plNovas} ${plural(plNovas, 'nova', 'novas')})`
+      + (r.novosVocalistas.length ? ` — ${plural(r.novosVocalistas.length, 'vocalista criado', 'vocalistas criados')}: ${r.novosVocalistas.join(', ')}` : ''), 7000);
+    return true;
+  } catch (e) {
+    toast(bandaFailMsg(e), 6000);
+  } finally {
+    bandaSending = false;
+    btn.disabled = false; btn.textContent = 'Enviar toda a biblioteca para a banda';
+  }
+}
+$('#bandaSendAll').addEventListener('click', () => sendLibraryToBanda());
 
 /* conexão (Ajustes da pessoal) */
 function openSettingsAt(sel) {
@@ -5839,6 +6055,8 @@ window.addEventListener('unhandledrejection', e => {
     plsSort = await getSetting('plsSort', 'manual');
     VERPREF = await getSetting('versionPref', {});
     IMPORT_VERSIONS = await getSetting('importVersions', true);
+    UPDATE_ALSO_NEW = await getSetting('updateAlsoNew', false);
+    $('#updateAlsoNewChk').checked = UPDATE_ALSO_NEW;
     $('#importVersionsChk').checked = IMPORT_VERSIONS;
     await reloadCache();
     await loadArtistImages();
@@ -5869,7 +6087,7 @@ window.addEventListener('unhandledrejection', e => {
     const hadController = !!navigator.serviceWorker.controller;
     let reloadArmed = false, updateRetry = null;
     // recarregar no meio de uma importação ou de uma sincronização mataria o trabalho em curso
-    const ocupado = () => importJobs.size > 0 || updateAllRunning || syncBusy
+    const ocupado = () => importJobs.size > 0 || updateAllRunning || NEWS.running || syncBusy
       || $('#viewer').classList.contains('open');
     const applyUpdate = () => {
       if (!reloadArmed) return;
