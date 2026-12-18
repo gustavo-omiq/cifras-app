@@ -5,7 +5,7 @@
  * /vendor/qrcode.js (o mesmo do app). */
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function paginaDoPc({ ip, portaHttp, portaHttps, impressao, abrirCertificado }) {
+function paginaDoPc({ ip, portaHttp, portaHttps, impressao, abrirCertificado, qrApp }) {
   return `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -27,12 +27,23 @@ code { font:13px ui-monospace,monospace; word-break:break-all; }
 .qr { background:#fff; padding:10px; border-radius:10px; width:240px; height:240px; flex:none; }
 .qr svg { width:100%; height:100%; display:block; }
 .info { flex:1; min-width:220px; }
+.qrapp { background:#fff; padding:12px; border-radius:12px; width:min(320px, 100%); aspect-ratio:1; }
+.qrapp svg { width:100%; height:100%; display:block; }
+.endereco { font:700 30px/1.2 ui-monospace,monospace; margin:8px 0 4px; word-break:break-all; }
 .nome { font-size:19px; font-weight:700; margin:0 0 4px; }
 .vivo { color:var(--ok); font-weight:700; }
 details summary { cursor:pointer; font-weight:600; }
 </style></head><body>
 <h1>Cifras: ensaio pelo PC</h1>
 <p class="muted">Este PC: <b>${esc(ip)}</b>. Os aparelhos precisam estar no <b>mesmo Wi-Fi</b> deste PC (não precisa de internet).</p>
+
+<div class="card">
+  <h2>Para o app de quem conduz</h2>
+  <p>No app: playlist › <b>Compartilhar ensaio</b> › <b>Pelo PC da rede</b> › <b>Ler QR do PC</b>, e aponte a câmera para este código. Ou digite o endereço:</p>
+  <div class="qrapp">${qrApp || ''}</div>
+  <p class="endereco">${esc(ip)}${portaHttps === 8443 ? '' : ':' + esc(portaHttps)}</p>
+  <p class="muted">Antes, o certificado precisa estar instalado e com a confiança ligada nesse aparelho (veja abaixo).</p>
+</div>
 
 <div class="card">
   <h2>Ensaios abertos neste PC</h2>

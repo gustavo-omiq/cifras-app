@@ -10,8 +10,9 @@
  *
  * Rodar com o Node do WINDOWS (no WSL os aparelhos da rede não alcançam) — ou com dois cliques
  * em "Iniciar ensaio no PC.cmd":
- *   node scripts\retiro\servidor.js [--http 8080] [--https 8443] [--ensaios <pasta>]
- * (também valem as variáveis RETIRO_PORTA_HTTP, RETIRO_PORTA_HTTPS e RETIRO_ENSAIOS)
+ *   node scripts\retiro\servidor.js [--http 8080] [--https 8443] [--ensaios <pasta>] [--sem-navegador]
+ * (também valem as variáveis RETIRO_PORTA_HTTP, RETIRO_PORTA_HTTPS, RETIRO_ENSAIOS e RETIRO_SEM_NAVEGADOR=1)
+ * Ao subir no Windows, abre a página do PC no navegador (menos com --sem-navegador).
  * Sem dependências: só módulos embutidos do Node. */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -19,10 +20,12 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
 const { criarCA, criarFolha, ehIpPrivado } = require('./cert.js');
 const { Ensaios, CORS, json } = require('./ensaios.js');
 const WS = require('./ws.js');
 const { paginaDoPc } = require('./pagina.js');
+const { linkDoPc, qrTexto, qrSvg } = require('./qr.js');
 
 /* ---------- configuração ---------- */
 function opcao(nome, variavel, padrao) {
@@ -41,7 +44,9 @@ const DADOS = path.join(__dirname, 'dados'); // fora do git; a chave da autorida
 const PASTA_ENSAIOS = path.resolve(opcao('ensaios', 'RETIRO_ENSAIOS', path.join(DADOS, 'ensaios')));
 const ARQ_CA = path.join(DADOS, 'ca.crt');
 const ARQ_CHAVE = path.join(DADOS, 'ca.key');
+const SEM_NAVEGADOR = process.argv.includes('--sem-navegador') || process.env.RETIRO_SEM_NAVEGADOR === '1';
 const RAIZ = path.join(__dirname, '..', '..'); // raiz do repositório (ensaio.html, ensaio.js…)
+const INSTANCIA = crypto.randomBytes(6).toString('hex'); // distingue este processo de outro na mesma porta
 
 /* SÓ estes arquivos do repositório são servidos (nada de caminho arbitrário) */
 const ESTATICOS = {
@@ -132,11 +137,11 @@ function iniciar() {
     if (rota === '/') {
       const lista = ensaios.listar();
       return corpo(200, 'text/html; charset=utf-8', paginaDoPc({ ip: ipDoPedido(req), portaHttp: PORTA_HTTP, portaHttps: PORTA_HTTPS,
-        impressao, abrirCertificado: !lista.length }), { 'Cache-Control': 'no-store' });
+        impressao, abrirCertificado: !lista.length, qrApp: qrSvg(linkDoPc(ipDoPedido(req), PORTA_HTTPS)) }), { 'Cache-Control': 'no-store' });
     }
     if (rota === '/pc/estado.json') return corpo(200, 'application/json', JSON.stringify({ ensaios: ensaios.listar() }), { 'Cache-Control': 'no-store' });
     /* o app descobre a porta http da banda a partir do endereço https digitado */
-    if (rota === '/info') return corpo(200, 'application/json', JSON.stringify({ app: 'cifras-retiro', http: PORTA_HTTP, https: PORTA_HTTPS }), { ...CORS, 'Cache-Control': 'no-store' });
+    if (rota === '/info') return corpo(200, 'application/json', JSON.stringify({ app: 'cifras-retiro', http: PORTA_HTTP, https: PORTA_HTTPS, instancia: INSTANCIA }), { ...CORS, 'Cache-Control': 'no-store' });
     if (rota === '/ping') return corpo(200, 'application/json; charset=utf-8', JSON.stringify({ ok: true, agora: Date.now(), ips: reais }), { ...CORS, 'Cache-Control': 'no-store' });
     if (rota === '/ca.crt') { // DER: é o formato que o iOS reconhece como perfil de certificado
       return corpo(200, 'application/x-x509-ca-cert', caDer, { 'Content-Disposition': 'attachment; filename="cifras-ensaio-local.crt"', 'Cache-Control': 'no-store' });
@@ -212,6 +217,11 @@ function iniciar() {
     const barra = '='.repeat(72);
     console.log(`\n${barra}\n  ENDEREÇO DO PC PARA O APP (Compartilhar ensaio › Pelo PC da rede):\n`);
     for (const ip of reais) console.log(`      ${ip}${PORTA_HTTPS === 8443 ? '' : `:${PORTA_HTTPS}`}`);
+    /* QR com o endereço (console de fundo preto: claro = bloco). A câmera lê direto da janela. */
+    for (const ip of reais) {
+      console.log(`\n  Aponte o app (Compartilhar ensaio › Pelo PC da rede › Ler QR do PC)${reais.length > 1 ? ` — ${ip}` : ''}:\n`);
+      for (const l of qrTexto(linkDoPc(ip, PORTA_HTTPS))) console.log(`      ${l}`);
+    }
     console.log(`\n  Página do PC (certificado e QR code para a banda):`);
     for (const ip of reais) console.log(`      http://${ip}:${PORTA_HTTP}/`);
     console.log(`${barra}`);
@@ -231,7 +241,36 @@ function iniciar() {
     console.log(`Pasta dos ensaios: ${PASTA_ENSAIOS}`);
     console.log('Se o Windows perguntar sobre o firewall, permita o Node.js (marque a rede privada e a pública).');
     console.log('Deixe esta janela aberta durante o ensaio. Para parar: Ctrl+C ou feche a janela.\n');
+    if (process.platform === 'win32') abrirNavegador(!SEM_NAVEGADOR);
   }));
+
+  /* abre a página do PC no navegador padrão. No Windows, localhost:<porta> pode ser de outro
+   * programa (o wslrelay do WSL ocupa portas): só usa localhost se /info responder que é este
+   * processo (mesma `instancia`); senão, o IP da rede. Com --sem-navegador só mostra o endereço. */
+  function abrirNavegador(deVerdade) {
+    const req = http.get({ host: 'localhost', port: PORTA_HTTP, path: '/info', timeout: 1500 }, res => {
+      let txt = '';
+      res.setEncoding('utf8');
+      res.on('data', d => { if (txt.length < 2000) txt += d; });
+      res.on('end', () => {
+        let ok = false;
+        try { const j = JSON.parse(txt); ok = j.app === 'cifras-retiro' && j.instancia === INSTANCIA; } catch {}
+        abrir(ok ? `http://localhost:${PORTA_HTTP}/` : `http://${reais[0]}:${PORTA_HTTP}/`);
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('tempo')));
+    req.on('error', () => abrir(`http://${reais[0]}:${PORTA_HTTP}/`));
+    let aberto = false;
+    function abrir(url) {
+      if (aberto) return;
+      aberto = true;
+      if (!deVerdade) { log(`página do PC (abra no navegador): ${url}`); return; }
+      execFile('cmd.exe', ['/c', 'start', '', url], { windowsHide: true }, erro => {
+        if (erro) log(`não consegui abrir o navegador (${erro.message}); abra ${url}`);
+        else log(`página do PC aberta no navegador: ${url}`);
+      });
+    }
+  }
 
   /* a rede mudou (outro Wi-Fi, IP novo)? refaz o certificado do servidor sem precisar reiniciar */
   setInterval(() => {

@@ -778,6 +778,9 @@ input:focus, textarea:focus {
  * contraste certo) e grande o bastante para ler de outro celular */
 #shareQr { width: min(260px, 100%); margin: 12px auto 0; background: #fff; border-radius: 12px; padding: 10px; }
 #shareQr:empty { display: none; }
+#sharePcCam video { display: block; width: 100%; max-height: 50vh; margin-top: 10px; border-radius: 12px; background: #000; object-fit: cover; }
+#sharePcCheck:empty { display: none; }
+#sharePcCheck.ok { color: var(--ok); font-weight: 600; }
 #shareQr svg { display: block; width: 100%; height: auto; }
 
 #settings textarea { font-family: var(--font-mono); font-size: 12.5px; min-height: 90px; white-space: pre; }
@@ -1259,7 +1262,18 @@ html, body { overflow-x: hidden; max-width: 100%; }
       </div>
       <div id="sharePcBox" style="display:none">
         <label for="sharePc">Endereço do PC</label>
-        <input type="text" id="sharePc" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex.: 192.168.0.10">
+        <div class="row" style="flex-wrap:nowrap">
+          <input type="text" id="sharePc" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex.: 192.168.0.10" style="flex:1;width:auto;min-width:0">
+          <button class="btn subtle" id="sharePcScan" type="button" style="white-space:nowrap">Ler QR do PC</button>
+        </div>
+        <p class="muted" id="sharePcCheck" role="status" aria-live="polite" style="margin-top:8px"></p>
+        <div id="sharePcCam" hidden>
+          <video id="sharePcVideo" playsinline muted aria-label="Câmera: aponte para o QR na tela do PC"></video>
+          <div class="row" style="margin-top:8px;justify-content:space-between">
+            <span class="muted">Aponte para o QR na tela do PC</span>
+            <button class="btn sm ghost" id="sharePcCamStop" type="button">Cancelar</button>
+          </div>
+        </div>
         <p class="muted" style="margin-top:8px">Sem internet: abra "Iniciar ensaio no PC" no computador ligado ao roteador. O endereço aparece na janela dele. Todos precisam estar no mesmo Wi-Fi.</p>
       </div>
       <div class="row" style="margin-top:14px">
@@ -4877,15 +4891,16 @@ function renderShareModal() {
   } else renderShareQr('');
 }
 /* QR do link: vendor/qrcode.js carregado sob demanda (está no cache do app, funciona offline) */
-let qrLoad = null;
-const loadQr = () => qrLoad ||= new Promise((ok, fail) => {
-  if (window.qrcode) return ok();
+const VENDOR = new Map();
+const loadVendor = (file, global) => VENDOR.get(file) || VENDOR.set(file, new Promise((ok, fail) => {
+  if (window[global]) return ok();
   const el = document.createElement('script');
-  el.src = 'vendor/qrcode.js';
+  el.src = 'vendor/' + file;
   el.onload = ok;
-  el.onerror = () => { qrLoad = null; el.remove(); fail(new Error('qrcode.js')); };
+  el.onerror = () => { VENDOR.delete(file); el.remove(); fail(new Error(file)); };
   document.head.appendChild(el);
-});
+})).get(file);
+const loadQr = () => loadVendor('qrcode.js', 'qrcode');
 async function renderShareQr(url) {
   const box = $('#shareQr');
   if (box.dataset.url === url) return;
@@ -4911,12 +4926,14 @@ async function openShareModal(plId) {
   renderShareModal();
   $('#modalShare').classList.add('open');
   if (!pl.share && !ensaioSongIds(pl).length) $('#shareStatus').textContent = 'A playlist ainda não tem músicas neste aparelho.';
+  if (!pl.share && ENS.where === 'pc') pcCheck();
 }
 const PC_HELP = pc => `Não achei o PC. Confira: o servidor está aberto no PC, este aparelho está no mesmo Wi-Fi, e o certificado do PC está instalado com a confiança ligada (abra http://${pc.ip}:${pcHttpPort(pc.port)} para os passos).`;
 async function shareCreate() {
   const plId = ENS.modalPl;
   const pl = PLAYLISTS.find(p => p.id === plId);
   if (!pl || pl.share || ENS.creating) return;
+  pcScanStop();
   const status = t => { if (ENS.modalPl === plId) $('#shareStatus').textContent = t; };
   if (!ensaioSongIds(pl).length) return status('A playlist ainda não tem músicas neste aparelho.');
   let w, pc = null;
@@ -4966,14 +4983,130 @@ async function shareCreate() {
     status(/^(Não |Sem )/.test(e.message) ? e.message : 'Não foi possível criar o link: ' + e.message);
   }
 }
+/* ---- endereço do PC: QR na tela do PC, #pc= no link e conferência ---- */
+/* O PC mostra um QR com https://…/cifras-app/#pc=<ip>:<porta>. Aceita também só "ip:porta"
+ * ou "ip" e o endereço da página do PC (http://ip:8080/). Só IP da rede local. */
+function pcFromText(txt) {
+  let t = String(txt || '').trim();
+  const m = /[#&?]pc=([^&\s]+)/.exec(t);
+  if (m) { try { t = decodeURIComponent(m[1]); } catch { return null; } }
+  const a = parsePcAddr(t);
+  return a && PRIV_IP.test(a.ip) ? a : null;
+}
+const pcAddrText = a => a.port === 8443 ? a.ip : `${a.ip}:${a.port}`;
+async function pcRemember(a) {
+  const addr = pcAddrText(a);
+  ENS.pcPref = { addr, use: true };
+  ENS.where = 'pc';
+  $('#sharePc').value = addr;
+  await setSetting('retiroPc', ENS.pcPref);
+  return addr;
+}
+/* app aberto pelo QR do PC lido com a câmera do próprio aparelho */
+async function pcFromHash() {
+  if (!/^#pc=/.test(location.hash)) return;
+  const a = pcFromText(location.hash);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!a) return toast('Esse QR não trouxe um endereço de PC da rede', 4000);
+  if (!ENS.pcPref) ENS.pcPref = {}; // não deixa o modal recarregar a preferência antiga por cima
+  const addr = await pcRemember(a);
+  toast('PC da rede salvo: ' + addr, 4000);
+  if ($('#modalShare').classList.contains('open')) { renderShareModal(); pcCheck(); }
+}
+window.addEventListener('hashchange', () => pcFromHash());
+
+/* Confere se o PC responde (GET /info, 4 s). Só informa: não bloqueia o "Criar link". */
+let pcCheckSeq = 0;
+async function pcCheck() {
+  const el = $('#sharePcCheck');
+  const pl = PLAYLISTS.find(p => p.id === ENS.modalPl);
+  const seq = ++pcCheckSeq;
+  el.classList.remove('ok');
+  if (!pl || pl.share || ENS.where !== 'pc') { el.textContent = ''; return; }
+  const a = pcFromText($('#sharePc').value);
+  if (!a) { el.textContent = ''; return; }
+  el.textContent = `Procurando o PC em ${a.ip}…`;
+  const t0 = Date.now();
+  let found = false;
+  try {
+    const r = await fetch(`https://${a.ip}:${a.port}/info`, { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined });
+    found = r.ok && (await r.json())?.app === 'cifras-retiro';
+  } catch {}
+  if (seq !== pcCheckSeq) return; // outra conferência começou depois
+  if (found) { el.textContent = '✓ PC encontrado'; el.classList.add('ok'); return; }
+  // recusa rápida: o PC respondeu mas não deu para conversar (servidor fechado ou
+  // certificado sem confiança); demora = o endereço não está nesta rede
+  el.textContent = `Não achei o PC em ${a.ip} — leia o QR na tela do PC.`
+    + (Date.now() - t0 < 3500 ? ` Se o servidor está aberto, confira o certificado: instalado e com a confiança ligada (passos em http://${a.ip}:${pcHttpPort(a.port)}).` : '');
+}
+
+/* Câmera traseira + jsQR (sob demanda), a cada ~150 ms num canvas de até 1000 px. As faixas
+ * da câmera são sempre desligadas ao fechar (iOS mantém o indicador aceso se não). */
+const CAM = { stream: null, timer: null };
+function pcScanStop() {
+  clearInterval(CAM.timer); CAM.timer = null;
+  CAM.stream?.getTracks().forEach(t => t.stop());
+  CAM.stream = null;
+  const v = $('#sharePcVideo');
+  try { v.pause(); } catch {}
+  v.srcObject = null;
+  $('#sharePcCam').hidden = true;
+  $('#sharePcScan').disabled = false;
+}
+async function pcScan() {
+  const el = $('#sharePcCheck');
+  const say = t => { el.classList.remove('ok'); el.textContent = t; };
+  pcCheckSeq++; // conferência em curso não sobrescreve as mensagens da câmera
+  if (CAM.stream) return;
+  if (!navigator.mediaDevices?.getUserMedia) return say('Este aparelho não deixou usar a câmera aqui. Digite o endereço que aparece na janela do PC.');
+  $('#sharePcScan').disabled = true;
+  try { await loadVendor('jsQR.js', 'jsQR'); }
+  catch { $('#sharePcScan').disabled = false; return say('Não consegui abrir o leitor de QR. Digite o endereço que aparece na janela do PC.'); }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  } catch (e) {
+    $('#sharePcScan').disabled = false;
+    return say(e?.name === 'NotAllowedError'
+      ? 'A câmera foi bloqueada. Libere o acesso à câmera nos ajustes do aparelho ou digite o endereço que aparece na janela do PC.'
+      : 'Não achei uma câmera. Digite o endereço que aparece na janela do PC.');
+  }
+  if (!$('#modalShare').classList.contains('open')) { stream.getTracks().forEach(t => t.stop()); $('#sharePcScan').disabled = false; return; }
+  CAM.stream = stream;
+  say('');
+  const v = $('#sharePcVideo');
+  v.srcObject = stream;
+  $('#sharePcCam').hidden = false;
+  await v.play().catch(() => {});
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  let wrong = '';
+  CAM.timer = setInterval(() => {
+    // modal fechado por qualquer caminho (Fechar, Esc, fundo) ou app em segundo plano: desliga
+    if (!$('#modalShare').classList.contains('open') || document.hidden) return pcScanStop();
+    if (!v.videoWidth) return;
+    const w = Math.min(1000, v.videoWidth), h = Math.round(v.videoHeight * w / v.videoWidth);
+    cv.width = w; cv.height = h; cx.drawImage(v, 0, 0, w, h);
+    const r = jsQR(cx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+    if (!r?.data) return;
+    const a = pcFromText(r.data);
+    if (!a) { if (wrong !== r.data) { wrong = r.data; say('Esse QR não é o do PC. Aponte para o QR na janela ou na página do PC.'); } return; }
+    pcScanStop();
+    pcRemember(a).then(() => { renderShareModal(); pcCheck(); });
+  }, 150);
+}
+$('#sharePcScan').addEventListener('click', pcScan);
+$('#sharePcCamStop').addEventListener('click', pcScanStop);
 $('#shareCreateBtn').addEventListener('click', shareCreate);
 $('#shareWhere').addEventListener('click', e => {
   const c = e.target.closest('.chip'); if (!c) return;
   ENS.where = c.dataset.where;
   $('#shareStatus').textContent = '';
   renderShareModal();
-  if (ENS.where === 'pc' && !$('#sharePc').value) $('#sharePc').focus();
+  if (ENS.where !== 'pc') return pcScanStop();
+  if (!$('#sharePc').value) $('#sharePc').focus();
+  else pcCheck();
 });
+$('#sharePc').addEventListener('change', () => pcCheck());
 $('#sharePc').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); shareCreate(); } });
 $('#plDetailShare').addEventListener('click', () => openShareModal(plDetailId));
 $('#shareClose').addEventListener('click', () => $('#modalShare').classList.remove('open'));
@@ -5264,6 +5397,7 @@ window.addEventListener('unhandledrejection', e => {
     updateNet();
     showView('home');
     ensaioSchedule(5000); // retrato das playlists compartilhadas: vai uma vez ao abrir, se mudou
+    await pcFromHash();
   } catch (e) {
     // sem isto, falhar ao abrir o banco deixava a tela em branco, sem explicação
     document.body.innerHTML = `<div style="padding:40px;max-width:40em;margin:0 auto;font:16px/1.6 system-ui,sans-serif">
