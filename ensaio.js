@@ -360,10 +360,13 @@ function connect() {
   };
   sock.onerror = () => {}; // o close vem em seguida
 }
-/* backoff com variação; antes de reconectar, confere o snapshot (pega edições perdidas e o 404) */
+/* backoff com variação; antes de reconectar, confere o snapshot (pega edições perdidas e o 404).
+ * Servido pelo PC da rede (w em http, modo retiro): teto de 8 s — rede local, sem custo, e o
+ * servidor do PC pode só ter reiniciado. */
+const RETRY_MAX = S.w.startsWith('http:') ? 8000 : 30000;
 function retry() {
   clearTimeout(wsTimer);
-  const d = Math.min(30000, 1000 * 2 ** wsTry++) * (0.7 + Math.random() * 0.6);
+  const d = Math.min(RETRY_MAX, 1000 * 2 ** wsTry++) * (0.7 + Math.random() * 0.6);
   wsTimer = setTimeout(async () => { await refresh(); if (!S.ended) connect(); }, d);
 }
 function handle(m) {

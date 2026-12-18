@@ -774,6 +774,11 @@ input:focus, textarea:focus {
  * campo específico (um grupo de botões, por exemplo) e não podem ser <label> */
 .modal label, .modal .label { display: block; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 14px 0 6px; }
 .modal textarea { font-family: var(--font-mono); font-size: 12.5px; white-space: pre; min-height: 200px; }
+/* QR do link do ensaio: sempre preto no branco (no tema escuro a câmera também precisa do
+ * contraste certo) e grande o bastante para ler de outro celular */
+#shareQr { width: min(260px, 100%); margin: 12px auto 0; background: #fff; border-radius: 12px; padding: 10px; }
+#shareQr:empty { display: none; }
+#shareQr svg { display: block; width: 100%; height: auto; }
 
 #settings textarea { font-family: var(--font-mono); font-size: 12.5px; min-height: 90px; white-space: pre; }
 #pasteInput { font-family: var(--font-mono); font-size: 12.5px; min-height: 140px; white-space: pre; }
@@ -1246,9 +1251,26 @@ html, body { overflow-x: hidden; max-width: 100%; }
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalShareT" style="max-width:440px">
     <h3 id="modalShareT">Compartilhar ensaio</h3>
     <p class="muted">Quem abrir o link vê a ordem das músicas e as cifras no tom da playlist, com as notas — sem conta e sem instalar nada. O que você mudar na playlist chega sozinho; com o <b>Ao vivo</b> ligado, a tela da banda acompanha a sua.</p>
+    <div id="shareCreate" style="display:none">
+      <div class="label" id="shareWhereL">Onde</div>
+      <div class="chips" id="shareWhere" role="radiogroup" aria-labelledby="shareWhereL" style="margin:0">
+        <button class="chip" type="button" role="radio" data-where="net">Pela internet</button>
+        <button class="chip" type="button" role="radio" data-where="pc">Pelo PC da rede</button>
+      </div>
+      <div id="sharePcBox" style="display:none">
+        <label for="sharePc">Endereço do PC</label>
+        <input type="text" id="sharePc" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex.: 192.168.0.10">
+        <p class="muted" style="margin-top:8px">Sem internet: abra "Iniciar ensaio no PC" no computador ligado ao roteador. O endereço aparece na janela dele. Todos precisam estar no mesmo Wi-Fi.</p>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="shareCreateBtn" type="button">Criar link</button>
+      </div>
+    </div>
     <p class="muted" id="shareStatus" role="status" style="margin-top:10px"></p>
     <div id="shareLinkBox" style="display:none;margin-top:12px">
+      <p class="muted" id="shareWhereNow" style="margin-bottom:8px"></p>
       <input type="text" id="shareLink" readonly aria-label="Link do ensaio" style="width:100%">
+      <div id="shareQr" role="img" aria-label="QR code do link do ensaio"></div>
       <div class="row" style="margin-top:10px">
         <button class="btn sm" id="shareCopy">Copiar</button>
         <button class="btn sm subtle" id="shareSend">Compartilhar</button>
@@ -4699,8 +4721,40 @@ window.addEventListener('online', () => scheduleSync());
  * {id, token, w} é campo da playlist: vai pelo sync, então qualquer aparelho do dono
  * republica e comanda o ao vivo. Contrato do Worker: worker/ensaio.js. */
 const ensaioWorker = () => (SYNC.url || SYNC_URL_DEFAULT).replace(/\/+$/, '');
-/* base a partir do endereço atual (funciona em localhost); &w= só quando o Worker não é o padrão */
+/* Modo retiro (sem internet): o ensaio pode morar no PC ligado ao roteador
+ * (scripts/retiro/servidor.js), que fala o MESMO contrato do Worker. O app conversa com ele
+ * por https (certificado da CA do PC, instalada só no aparelho de quem conduz) e a banda abre
+ * a página servida pelo próprio PC por http — sem certificado nem instalação. sh.w é
+ * https://<ip da rede>:<porta>; sh.b, a porta http da banda (ausente = deduzida). */
+const PRIV_IP = /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3})$/;
+/* par padrão do servidor do PC: https 8443 ↔ http 8080 (e 18443 ↔ 18080, 443 ↔ 80) */
+const pcHttpPort = https => https - 363 > 0 ? https - 363 : 8080;
+function ensaioPc(sh) {
+  let u; try { u = new URL(sh?.w); } catch { return null; }
+  if (u.protocol !== 'https:' || !PRIV_IP.test(u.hostname)) return null;
+  const https = +u.port || 443;
+  const b = parseInt(sh.b);
+  return { ip: u.hostname, https, http: b > 0 && b < 65536 ? b : pcHttpPort(https) };
+}
+/* "192.168.0.10", "192.168.0.10:8443", "https://…/" → {ip, port}; a porta http da página do
+ * PC (8080) digitada por engano vira a https do par */
+function parsePcAddr(txt) {
+  const s = String(txt || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/.exec(s);
+  if (!m || m[1].split('.').some(n => +n > 255)) return null;
+  let port = m[2] ? +m[2] : 8443;
+  if (port === 8080) port = 8443;
+  if (port < 1 || port > 65535) return null;
+  return { ip: m[1], port };
+}
+/* base a partir do endereço atual (funciona em localhost); &w= só quando o Worker não é o padrão.
+ * Ensaio no PC: a banda abre a página servida pelo próprio PC, por http. */
 function ensaioLink(sh) {
+  const pc = ensaioPc(sh);
+  if (pc) {
+    const b = `http://${pc.ip}:${pc.http}`;
+    return `${b}/ensaio.html#${sh.id}&w=${encodeURIComponent(b)}`;
+  }
   const base = location.origin + location.pathname.replace(/[^/]*$/, '') + 'ensaio.html';
   return `${base}#${sh.id}` + (sh.w && sh.w !== SYNC_URL_DEFAULT ? '&w=' + encodeURIComponent(sh.w) : '');
 }
@@ -4743,7 +4797,8 @@ const ensaioBody = key => key.slice(0, -1) + ',"updatedAt":' + now() + '}';
  * Monta o retrato a partir da memória (barato: só as cifras da playlist) e faz PUT apenas
  * se mudou desde o último envio bem-sucedido. ENS.sent é só memória: ao abrir o app o
  * primeiro retrato vai uma vez. */
-const ENS = { sent: new Map(), timer: null, busy: false, again: false, modalPl: null };
+const ENS = { sent: new Map(), timer: null, busy: false, again: false, modalPl: null,
+  where: 'net', pcPref: null, creating: false }; // where/pcPref: escolha do modal (internet ou PC da rede)
 function ensaioSchedule(ms = 2000) {
   if (!PLAYLISTS.some(p => p.share)) return;
   clearTimeout(ENS.timer);
@@ -4751,12 +4806,13 @@ function ensaioSchedule(ms = 2000) {
 }
 async function ensaioPublish() {
   if (ENS.busy) { ENS.again = true; return; }
-  if (!navigator.onLine) return; // o evento 'online' reagenda
   ENS.busy = true;
   let retry = false;
   try {
     for (const pl of PLAYLISTS.filter(p => p.share?.id && p.share.token && p.share.w)) {
       const sh = pl.share;
+      // sem internet só o ensaio do PC da rede anda; o da internet espera o evento 'online'
+      if (!navigator.onLine && !ensaioPc(sh)) continue;
       const key = JSON.stringify(ensaioSnapshot(pl));
       if (ENS.sent.get(sh.id) === key) continue;
       let res;
@@ -4777,7 +4833,8 @@ async function ensaioPublish() {
   } finally {
     ENS.busy = false;
     if (ENS.again) { ENS.again = false; ensaioSchedule(); }
-    else if (retry) ensaioSchedule(60000);
+    // PC da rede: rede local, volta rápido quando o servidor reabre (e o ao vivo também reagenda)
+    else if (retry) ensaioSchedule(PLAYLISTS.some(p => p.share && ensaioPc(p.share)) ? 15000 : 60000);
   }
 }
 window.addEventListener('online', () => ensaioSchedule());
@@ -4799,40 +4856,125 @@ function ensaioEnd(pl) {
 function renderShareModal() {
   const pl = PLAYLISTS.find(p => p.id === ENS.modalPl);
   const sh = pl?.share;
+  $('#shareCreate').style.display = pl && !sh ? '' : 'none';
+  $$('#shareWhere .chip').forEach(c => {
+    const on = c.dataset.where === ENS.where;
+    c.classList.toggle('active', on);
+    c.setAttribute('aria-checked', String(on));
+  });
+  $('#sharePcBox').style.display = ENS.where === 'pc' ? '' : 'none';
+  $('#shareCreateBtn').disabled = !!ENS.creating;
   $('#shareLinkBox').style.display = sh ? '' : 'none';
   $('#shareSend').style.display = navigator.share ? '' : 'none';
   if (sh) {
-    $('#shareLink').value = ensaioLink(sh);
-    $('#shareStatus').textContent = `Link do ensaio de "${pl.name}". Para comandar a tela da banda, ligue o Ao vivo na tela da playlist.`;
-  }
+    const link = ensaioLink(sh), pc = ensaioPc(sh);
+    $('#shareLink').value = link;
+    $('#shareWhereNow').textContent = pc
+      ? `Pelo PC da rede (${pc.ip}) — funciona sem internet, com todos no mesmo Wi-Fi. Para usar a internet, pare de compartilhar e crie de novo.`
+      : 'Pela internet. Para usar o PC da rede, pare de compartilhar e crie de novo.';
+    $('#shareStatus').textContent = `Link do ensaio de "${pl.name}". A banda pode ler o QR code com a câmera. Para comandar a tela da banda, ligue o Ao vivo na tela da playlist.`;
+    renderShareQr(link);
+  } else renderShareQr('');
+}
+/* QR do link: vendor/qrcode.js carregado sob demanda (está no cache do app, funciona offline) */
+let qrLoad = null;
+const loadQr = () => qrLoad ||= new Promise((ok, fail) => {
+  if (window.qrcode) return ok();
+  const el = document.createElement('script');
+  el.src = 'vendor/qrcode.js';
+  el.onload = ok;
+  el.onerror = () => { qrLoad = null; el.remove(); fail(new Error('qrcode.js')); };
+  document.head.appendChild(el);
+});
+async function renderShareQr(url) {
+  const box = $('#shareQr');
+  if (box.dataset.url === url) return;
+  box.dataset.url = url;
+  box.innerHTML = '';
+  if (!url) return;
+  try { await loadQr(); } catch { delete box.dataset.url; return; } // sem QR: o link continua ali
+  if (box.dataset.url !== url) return; // trocou enquanto carregava
+  const qr = qrcode(0, 'M');
+  qr.addData(url, 'Byte'); qr.make();
+  box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
 }
 async function openShareModal(plId) {
   const pl = PLAYLISTS.find(p => p.id === plId); if (!pl) return;
   ENS.modalPl = plId;
   $('#modalPlMenu').classList.remove('open');
   $('#shareStatus').textContent = '';
+  if (!ENS.pcPref) { // último modo e endereço usados (só deste aparelho)
+    ENS.pcPref = await getSetting('retiroPc', null) || {};
+    ENS.where = ENS.pcPref.use ? 'pc' : 'net';
+    $('#sharePc').value = ENS.pcPref.addr || '';
+  }
   renderShareModal();
   $('#modalShare').classList.add('open');
-  if (pl.share) return;
-  if (!ensaioSongIds(pl).length) { $('#shareStatus').textContent = 'A playlist ainda não tem músicas neste aparelho.'; return; }
-  if (!navigator.onLine) { $('#shareStatus').textContent = 'Sem internet — crie o link quando voltar.'; return; }
-  $('#shareStatus').textContent = 'Criando o link…';
-  const w = ensaioWorker();
+  if (!pl.share && !ensaioSongIds(pl).length) $('#shareStatus').textContent = 'A playlist ainda não tem músicas neste aparelho.';
+}
+const PC_HELP = pc => `Não achei o PC. Confira: o servidor está aberto no PC, este aparelho está no mesmo Wi-Fi, e o certificado do PC está instalado com a confiança ligada (abra http://${pc.ip}:${pcHttpPort(pc.port)} para os passos).`;
+async function shareCreate() {
+  const plId = ENS.modalPl;
+  const pl = PLAYLISTS.find(p => p.id === plId);
+  if (!pl || pl.share || ENS.creating) return;
+  const status = t => { if (ENS.modalPl === plId) $('#shareStatus').textContent = t; };
+  if (!ensaioSongIds(pl).length) return status('A playlist ainda não tem músicas neste aparelho.');
+  let w, pc = null;
+  if (ENS.where === 'pc') {
+    const addr = $('#sharePc').value.trim();
+    pc = parsePcAddr(addr);
+    if (!pc) return status('Digite o endereço do PC como aparece na janela dele, por exemplo 192.168.0.10.');
+    if (!PRIV_IP.test(pc.ip)) return status('Esse endereço não é da rede local. Use o que aparece na janela do PC (começa com 192.168, 10 ou 172).');
+    w = `https://${pc.ip}:${pc.port}`;
+    ENS.pcPref = { addr, use: true };
+  } else {
+    if (!navigator.onLine) return status('Sem internet — crie o link quando voltar, ou escolha "Pelo PC da rede".');
+    w = ensaioWorker();
+    ENS.pcPref = { ...ENS.pcPref, use: false };
+  }
+  setSetting('retiroPc', ENS.pcPref);
+  ENS.creating = true; renderShareModal();
+  status(pc ? 'Procurando o PC…' : 'Criando o link…');
   const key = JSON.stringify(ensaioSnapshot(pl));
+  // na rede local o PC responde em milissegundos: 10 s sem resposta = não está lá
+  const signal = pc && AbortSignal.timeout ? AbortSignal.timeout(10000) : ensaioSignal();
   try {
-    const res = await fetch(`${w}/ensaio`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ensaioBody(key), signal: ensaioSignal(),
-    });
-    if (!res.ok) throw new Error(await ensaioErr(res));
+    let res;
+    try {
+      res = await fetch(`${w}/ensaio`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ensaioBody(key), signal,
+      });
+    } catch (e) { throw pc ? new Error(PC_HELP(pc)) : netErr(e, w); }
+    if (!res.ok) throw new Error('Não foi possível criar o link: ' + await ensaioErr(res));
     const { id, token } = await res.json();
-    if (!id || !token) throw new Error('resposta inválida do servidor');
+    if (!id || !token) throw new Error('Não foi possível criar o link: resposta inválida do servidor');
+    const share = { id, token, w };
+    if (pc) { // porta http da banda informada pelo PC (rota extra do servidor do retiro)
+      try {
+        const r = await fetch(`${w}/info`, { signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
+        const b = r.ok ? parseInt((await r.json())?.http) : 0;
+        if (b > 0 && b < 65536 && b !== pcHttpPort(pc.port)) share.b = b;
+      } catch {} // sem /info: vale o par padrão (8443 ↔ 8080)
+    }
     ENS.sent.set(id, key); // acabou de ir: a gravação de pl.share não precisa republicar
-    await mutatePlaylist(plId, p => { p.share = { id, token, w }; });
+    await mutatePlaylist(plId, p => { p.share = share; });
+    ENS.creating = false;
     if (ENS.modalPl === plId) renderShareModal();
   } catch (e) {
-    if (ENS.modalPl === plId) $('#shareStatus').textContent = 'Não foi possível criar o link: ' + netErr(e, w).message;
+    ENS.creating = false;
+    if (ENS.modalPl === plId) renderShareModal();
+    status(/^(Não |Sem )/.test(e.message) ? e.message : 'Não foi possível criar o link: ' + e.message);
   }
 }
+$('#shareCreateBtn').addEventListener('click', shareCreate);
+$('#shareWhere').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  ENS.where = c.dataset.where;
+  $('#shareStatus').textContent = '';
+  renderShareModal();
+  if (ENS.where === 'pc' && !$('#sharePc').value) $('#sharePc').focus();
+});
+$('#sharePc').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); shareCreate(); } });
 $('#plDetailShare').addEventListener('click', () => openShareModal(plDetailId));
 $('#shareClose').addEventListener('click', () => $('#modalShare').classList.remove('open'));
 $('#shareCopy').addEventListener('click', async () => {
@@ -4849,10 +4991,17 @@ $('#shareStop').addEventListener('click', async () => {
   const pl = PLAYLISTS.find(p => p.id === ENS.modalPl);
   const sh = pl?.share; if (!sh) return;
   if (!confirm('Parar de compartilhar? O link deixa de funcionar para a banda.')) return;
+  const pc = ensaioPc(sh);
   try {
     const res = await ensaioFetch(sh, 'DELETE');
     if (!res.ok && res.status !== 404) throw new Error(await ensaioErr(res));
-  } catch (e) { return toast('Não foi possível encerrar: ' + netErr(e, sh.w).message, 5000); }
+  } catch (e) {
+    // PC da rede desligado (ou o retiro acabou): sem ele não há como encerrar lá, mas o link
+    // não pode ficar preso aqui para sempre — o dono decide esquecer só neste lado
+    if (!pc || !(e instanceof TypeError || /Abort|Timeout/.test(e?.name)))
+      return toast('Não foi possível encerrar: ' + netErr(e, sh.w).message, 5000);
+    if (!confirm(`Não achei o PC (${pc.ip}). Esquecer este link mesmo assim?\n\nSe o PC ainda estiver com o servidor aberto, a banda continua vendo o ensaio até ele ser fechado.`)) return;
+  }
   await ensaioForget(pl.id, sh.id);
   $('#modalShare').classList.remove('open');
   toast('Ensaio encerrado — o link parou de funcionar');
@@ -4881,6 +5030,7 @@ function liveConnect() {
   LIVE.ws = ws;
   ws.onopen = () => {
     LIVE.retry = 0; LIVE.last = ''; // reconectou: a posição atual vai de novo
+    ensaioSchedule(500); // servidor voltou (ex.: PC reiniciado): retrato pendente vai já
     clearInterval(LIVE.ping);
     LIVE.ping = setInterval(() => { if (ws.readyState === 1) ws.send('{"t":"ping"}'); }, 30000);
     liveNudge();
@@ -4908,7 +5058,8 @@ function liveConnect() {
 }
 function liveRetry() {
   clearTimeout(LIVE.timer);
-  const ms = Math.min(30000, 1000 * 2 ** LIVE.retry++);
+  // PC da rede: insiste mais rápido (rede local; o PC pode ter só reiniciado o servidor)
+  const ms = Math.min(ensaioPc(livePl()?.share) ? 8000 : 30000, 1000 * 2 ** LIVE.retry++);
   LIVE.timer = setTimeout(() => { if (LIVE.plId && !LIVE.ws) liveConnect(); }, ms);
 }
 function liveStop(sayOff) {
