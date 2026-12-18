@@ -2,6 +2,7 @@
   "name": "Cifras — Guitarra & Violão",
   "short_name": "Cifras",
   "description": "App offline de cifras com importação do CifraClub",
+  "id": "./index.html",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

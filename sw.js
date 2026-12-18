@@ -1,7 +1,7 @@
 /* Service worker do app Cifras — deixa o app abrir 100% offline quando hospedado.
  * Estratégia: cache-first com atualização em segundo plano (stale-while-revalidate). */
-const CACHE = 'cifras-app-v42';
-const ASSETS = ['./', './index.html', './cifra-core.js', './ensaio.html', './ensaio.js', './sw.js', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png', './vendor/qrcode.js', './vendor/jsQR.js'];
+const CACHE = 'cifras-app-v43';
+const ASSETS = ['./', './index.html', './cifra-core.js', './ensaio.html', './ensaio.js', './sw.js', './manifest.json', './manifest-banda.json', './icon-180.png', './icon-192.png', './icon-512.png', './icon-banda-180.png', './icon-banda-192.png', './icon-banda-512.png', './vendor/qrcode.js', './vendor/jsQR.js'];
 
 self.addEventListener('install', e => {
   // cache: 'reload' pula o cache HTTP do navegador — o Pages serve com max-age=600, e sem isso

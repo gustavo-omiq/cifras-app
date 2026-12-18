@@ -14,6 +14,18 @@
 <title>Cifras — Guitarra &amp; Violão</title>
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./icon-180.png">
+<script>
+/* Biblioteca da banda: o mesmo app aberto com ?lib=banda usa outro banco (cifras-db-banda) e
+ * se instala com nome e ícone próprios ("Banda"). Qualquer outro valor = biblioteca pessoal.
+ * Trocado aqui, durante a leitura do <head>, para o "Adicionar à Tela de Início" já pegar. */
+const BIBLIOTECA = new URLSearchParams(location.search).get('lib') === 'banda' ? 'banda' : '';
+if (BIBLIOTECA) {
+  document.querySelector('link[rel="manifest"]').href = './manifest-banda.json';
+  document.querySelector('link[rel="apple-touch-icon"]').href = './icon-banda-180.png';
+  document.querySelector('meta[name="apple-mobile-web-app-title"]').content = 'Banda';
+  document.title = 'Cifras · Banda';
+}
+</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎸</text></svg>">
 <script>
 /* Tema antes do primeiro paint. A preferência mora no IndexedDB, que só é lido
@@ -213,6 +225,13 @@ img { max-width: 100%; }
   color: var(--accent);
 }
 #topbar .spacer { flex: 1; }
+/* selo da biblioteca da banda (só aparece com ?lib=banda) */
+.libbadge {
+  font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+  padding: 3px 9px; border-radius: 999px;
+  color: #fff; background: #d9480f;
+}
+.libbadge[hidden] { display: none; }
 #netBadge {
   font-size: 12px; padding: 4px 11px; border-radius: 99px;
   background: var(--accent-soft); color: var(--accent); font-weight: 600;
@@ -776,12 +795,12 @@ input:focus, textarea:focus {
 .modal textarea { font-family: var(--font-mono); font-size: 12.5px; white-space: pre; min-height: 200px; }
 /* QR do link do ensaio: sempre preto no branco (no tema escuro a câmera também precisa do
  * contraste certo) e grande o bastante para ler de outro celular */
-#shareQr { width: min(260px, 100%); margin: 12px auto 0; background: #fff; border-radius: 12px; padding: 10px; }
-#shareQr:empty { display: none; }
+#shareQr, #inviteQr { width: min(260px, 100%); margin: 12px auto 0; background: #fff; border-radius: 12px; padding: 10px; }
+#shareQr:empty, #inviteQr:empty { display: none; }
 #sharePcCam video { display: block; width: 100%; max-height: 50vh; margin-top: 10px; border-radius: 12px; background: #000; object-fit: cover; }
 #sharePcCheck:empty { display: none; }
 #sharePcCheck.ok { color: var(--ok); font-weight: 600; }
-#shareQr svg { display: block; width: 100%; height: auto; }
+#shareQr svg, #inviteQr svg { display: block; width: 100%; height: auto; }
 
 #settings textarea { font-family: var(--font-mono); font-size: 12.5px; min-height: 90px; white-space: pre; }
 #pasteInput { font-family: var(--font-mono); font-size: 12.5px; min-height: 140px; white-space: pre; }
@@ -882,6 +901,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
 
 <div id="topbar">
   <span class="brand">Cifras</span>
+  <span class="libbadge" id="libBadge" hidden>Banda</span>
   <div class="spacer"></div>
   <span id="netBadge">online</span>
   <button class="iconbtn" id="settingsBtn" title="Ajustes" aria-label="Ajustes">
@@ -1388,6 +1408,10 @@ html, body { overflow-x: hidden; max-width: 100%; }
 <div class="modal-bg" id="modalSettings">
   <div class="modal" id="settings" role="dialog" aria-modal="true" aria-labelledby="modalSettingsT">
     <h3 id="modalSettingsT">Ajustes</h3>
+    <div class="card" id="libBandaCard" hidden>
+      <h2><span class="libbadge">Banda</span> Esta é a biblioteca da banda</h2>
+      <p class="muted">Cifras, playlists e vocalistas daqui ficam separados da sua biblioteca pessoal. Com a sincronização (abaixo), todos da banda veem e editam a mesma biblioteca.</p>
+    </div>
     <div class="card">
       <h2>Aparência</h2>
       <div class="chips" id="themeChips" style="margin:0">
@@ -1420,6 +1444,15 @@ html, body { overflow-x: hidden; max-width: 100%; }
 
     <div class="card">
       <h2>Sincronização entre aparelhos</h2>
+      <p class="muted" id="syncBandaHint" style="margin-bottom:8px;color:var(--text)" hidden>Para a banda ver a mesma biblioteca, gere uma chave e use <b>Convidar a banda</b>. Recebeu um convite? Cole o link logo abaixo.</p>
+      <div id="joinBox" hidden>
+        <label for="joinLink">Recebeu o convite da banda?</label>
+        <div class="row">
+          <input type="text" id="joinLink" placeholder="Cole aqui o link do convite" autocomplete="off" style="flex:1;width:auto">
+          <button class="btn sm" id="joinBtn">Entrar</button>
+        </div>
+        <p class="muted" style="margin:6px 0 4px">No iPhone/iPad o app da Tela de Início não enxerga o que foi aberto no Safari: se você instalou depois de abrir o convite, cole o link aqui.</p>
+      </div>
       <p class="muted" style="margin-bottom:4px">Mantém cifras e playlists iguais em todos os seus aparelhos, via um Worker gratuito da Cloudflare. Use a <b>mesma URL e a mesma chave</b> em todos. Quem tem a chave acessa a biblioteca — trate como senha.</p>
       <label for="syncUrl">URL do Worker</label>
       <div class="row">
@@ -1439,6 +1472,18 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <button class="btn sm ghost danger" id="syncWipeServer">Apagar do servidor</button>
       </div>
       <p class="muted" id="syncStatus" style="margin-top:8px"></p>
+      <div id="inviteBox" hidden>
+        <button class="btn sm" id="inviteBtn" style="margin-top:10px">Convidar a banda</button>
+        <div id="invitePanel" hidden>
+          <p class="muted" style="margin:10px 0 6px">Mande este link para quem toca com você. Ao abrir, o app da banda já entra nesta biblioteca e sincroniza. <b>Quem tiver este link pode ver, acrescentar, editar e apagar cifras e playlists da banda.</b></p>
+          <input type="text" id="inviteLink" readonly aria-label="Link do convite da banda" style="width:100%">
+          <div id="inviteQr" role="img" aria-label="QR code do convite da banda"></div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn sm" id="inviteCopy">Copiar</button>
+            <button class="btn sm ghost" id="inviteSend">Compartilhar</button>
+          </div>
+        </div>
+      </div>
       <button class="btn sm danger" id="syncForce" style="display:none;margin-top:6px">Substituir a cópia do servidor pela deste aparelho</button>
       <details>
         <summary>Como criar o Worker (uma vez, grátis)</summary>
@@ -1454,6 +1499,16 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <input type="file" id="importBackupFile" accept=".json,application/json" style="display:none">
       </div>
       <p class="muted" style="margin-top:8px" id="storageInfo"></p>
+    </div>
+
+    <div class="card" id="libPessoalCard" hidden>
+      <h2>Biblioteca da banda</h2>
+      <p class="muted" style="margin-bottom:8px">Uma biblioteca separada desta, para compartilhar com a banda pela sincronização. O que você faz lá não aparece aqui, e vice-versa.</p>
+      <div class="row">
+        <a class="btn" id="libBandaOpen" href="./index.html?lib=banda" style="text-decoration:none">Abrir a biblioteca da banda</a>
+        <button class="btn sm ghost" id="libBandaCopy">Copiar link</button>
+      </div>
+      <p class="muted" style="margin-top:8px">Para ter um ícone só da banda na Tela de Início: abra o link no <b>Safari</b> (iPhone/iPad) e toque em <b>Compartilhar → Adicionar à Tela de Início</b>; no Android, no <b>Chrome</b>, menu <b>⋮ → Instalar</b>. Ele aparece como <b>"Banda"</b>, com ícone laranja.</p>
     </div>
 
     <div class="card">
@@ -1574,7 +1629,9 @@ function timeAgo(ts) {
 }
 
 /* ------------------------- banco (IndexedDB) ------------------------- */
-const DB_NAME = 'cifras-db', DB_VER = 3; // 3: store 'singers' (vocalistas)
+// biblioteca da banda num banco à parte: cifras, playlists, vocalistas e ajustes (sync incluído) separados
+const DB_NAME = BIBLIOTECA === 'banda' ? 'cifras-db-banda' : 'cifras-db', DB_VER = 3; // 3: store 'singers' (vocalistas)
+const LIB_NOME = BIBLIOTECA || 'pessoal'; // marca dos backups exportados
 let _db = null, _dbOpening = null;
 
 /* Conexão preguiçosa: qualquer operação espera o banco abrir. O upgrade de
@@ -4094,6 +4151,7 @@ $('#settingsBtn').addEventListener('click', () => {
   $('#syncKey').value = SYNC.key;
   $('#syncAuto').checked = !!SYNC.auto;
   setSyncStatus(syncStatusIdle());
+  renderInvite();
   $('#modalSettings').classList.add('open');
 });
 $('#settingsClose').addEventListener('click', () => $('#modalSettings').classList.remove('open'));
@@ -4137,13 +4195,13 @@ $('#proxyTest').addEventListener('click', async () => {
 
 $('#exportBtn').addEventListener('click', async () => {
   // Blob montado por partes: JSON.stringify da biblioteca inteira numa string só estourava memória
-  const parts = [`{"app":"cifras-app","version":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"songs":[`];
+  const parts = [`{"app":"cifras-app","version":1,"lib":${JSON.stringify(LIB_NOME)},"exportedAt":${JSON.stringify(new Date().toISOString())},"songs":[`];
   SONGS.forEach((s, i) => parts.push((i ? ',' : '') + JSON.stringify(s)));
   parts.push('],"playlists":', JSON.stringify(PLAYLISTS), ',"singers":', JSON.stringify(SINGERS), '}');
   const blob = new Blob(parts, { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `cifras-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `cifras-${BIBLIOTECA ? 'banda-' : ''}backup-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000); // revogar na hora cancela o download em alguns navegadores
 });
@@ -4278,7 +4336,16 @@ $('#importBackupFile').addEventListener('change', async e => {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    const r = await importBackupData(JSON.parse(await file.text()), backupProgress);
+    const data = JSON.parse(await file.text());
+    // backup sem "lib" é de antes da biblioteca da banda existir: é da pessoal
+    const deOnde = data && data.lib === 'banda' ? 'banda' : 'pessoal';
+    if (data && Array.isArray(data.songs) && deOnde !== LIB_NOME && !confirm(deOnde === 'banda'
+      ? 'Este backup é da biblioteca da BANDA, e você está na sua biblioteca pessoal.\n\nRestaurar mesmo assim? As cifras e playlists dele entram aqui, na pessoal.'
+      : 'Este backup é da sua biblioteca PESSOAL, e você está na biblioteca da banda.\n\nRestaurar mesmo assim? As cifras e playlists dele entram na biblioteca da banda' + (SYNC.key ? ' e vão para todos da banda pela sincronização.' : '.'))) {
+      e.target.value = '';
+      return;
+    }
+    const r = await importBackupData(data, backupProgress);
     toast('Backup restaurado: ' + backupResultText(r), r.bad ? 6000 : 3000);
   } catch (err) { toast('Erro no backup: ' + err.message, 4000); }
   renderStorageInfo();
@@ -4666,6 +4733,7 @@ $('#syncSave').addEventListener('click', async () => {
   if (keyChanged) { SYNC.rev = 0; SYNC.dirty = true; }
   await setSetting('sync', SYNC);
   setSyncStatus(syncStatusIdle());
+  renderInvite();
   if (url && navigator.onLine) {
     setSyncStatus('Verificando a URL do Worker…');
     const okUrl = await verifySyncUrl(url);
@@ -4676,6 +4744,7 @@ $('#syncSave').addEventListener('click', async () => {
     }
     setSyncStatus('✅ Worker verificado. ' + syncStatusIdle());
   }
+  renderInvite();
   toast('Configuração de sincronização salva');
 });
 $('#syncNow').addEventListener('click', () => doSync(true));
@@ -4901,8 +4970,8 @@ const loadVendor = (file, global) => VENDOR.get(file) || VENDOR.set(file, new Pr
   document.head.appendChild(el);
 })).get(file);
 const loadQr = () => loadVendor('qrcode.js', 'qrcode');
-async function renderShareQr(url) {
-  const box = $('#shareQr');
+const renderShareQr = url => renderQr($('#shareQr'), url);
+async function renderQr(box, url) {
   if (box.dataset.url === url) return;
   box.dataset.url = url;
   box.innerHTML = '';
@@ -5014,6 +5083,81 @@ async function pcFromHash() {
   if ($('#modalShare').classList.contains('open')) { renderShareModal(); pcCheck(); }
 }
 window.addEventListener('hashchange', () => pcFromHash());
+
+/* ------------------------- biblioteca da banda ------------------------- */
+/* ?lib=banda (constante BIBLIOTECA, lida no <head>) abre a mesma interface sobre outro banco.
+ * O convite é o link do app da banda com a chave de sincronização no hash:
+ * index.html?lib=banda#sync=<chave>[&w=<Worker, só se não for o padrão>] */
+if (BIBLIOTECA) { $('#libBadge').hidden = false; $('#libBandaCard').hidden = false; }
+else $('#libPessoalCard').hidden = false;
+const appBase = () => location.origin + location.pathname.replace(/[^/]*$/, '');
+const inviteLink = () => appBase() + 'index.html?lib=banda#sync=' + encodeURIComponent(SYNC.key)
+  + (SYNC.url && SYNC.url !== SYNC_URL_DEFAULT ? '&w=' + encodeURIComponent(SYNC.url) : '');
+/* aviso "gere uma chave" sem sync; botão Convidar só com URL e chave já salvas */
+function renderInvite() {
+  if (!BIBLIOTECA) return;
+  const ok = !!(SYNC.url && SYNC.key);
+  $('#joinBox').hidden = ok;
+  $('#syncBandaHint').hidden = ok;
+  $('#inviteBox').hidden = !ok;
+  if (!ok) $('#invitePanel').hidden = true;
+  $('#inviteSend').style.display = navigator.share ? '' : 'none';
+  if ($('#invitePanel').hidden) return;
+  const link = inviteLink();
+  $('#inviteLink').value = link;
+  renderQr($('#inviteQr'), link);
+}
+$('#inviteBtn').addEventListener('click', () => { $('#invitePanel').hidden = !$('#invitePanel').hidden; renderInvite(); });
+async function copyText(txt, inp) {
+  try { await navigator.clipboard.writeText(txt); }
+  catch { if (inp) { inp.select(); try { document.execCommand('copy'); } catch {} } } // sem permissão de área de transferência
+  toast('Link copiado');
+}
+$('#inviteCopy').addEventListener('click', () => copyText($('#inviteLink').value, $('#inviteLink')));
+$('#inviteSend').addEventListener('click', () => {
+  navigator.share?.({ title: 'Cifras · Banda', text: 'Entre na biblioteca de cifras da banda:', url: $('#inviteLink').value }).catch(() => {});
+});
+$('#libBandaCopy').addEventListener('click', () => copyText(appBase() + 'index.html?lib=banda'));
+/* mesma regra do Worker: Bearer de 16 a 128 caracteres visíveis */
+const SYNC_KEY_RE = /^[\x21-\x7e]{16,128}$/;
+/* app aberto pelo link do convite */
+async function syncFromHash() {
+  if (!/^#sync=/.test(location.hash)) return;
+  const hash = location.hash.slice(1);
+  history.replaceState(null, '', location.pathname + location.search); // a chave não fica na barra nem no histórico
+  return joinInvite(hash);
+}
+/* "sync=<chave>&w=<url>" (hash do convite) → entra na biblioteca da banda */
+async function joinInvite(hash) {
+  const p = new URLSearchParams(hash);
+  const key = (p.get('sync') || '').trim(), w = (p.get('w') || '').trim().replace(/\/+$/, '');
+  if (!BIBLIOTECA) return toast('Esse link é o convite da biblioteca da banda — a sua biblioteca pessoal não mudou. Abra-o no app da banda (Ajustes › Biblioteca da banda).', 7000);
+  if (!SYNC_KEY_RE.test(key)) return toast('Convite inválido: a chave da banda veio incompleta — peça o link de novo', 5000);
+  // http só para teste no próprio computador (localhost)
+  if (w && !/^https:\/\//.test(w) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(w)) return toast('Convite inválido: endereço de sincronização estranho', 5000);
+  const url = w || SYNC_URL_DEFAULT;
+  if (SYNC.key === key && SYNC.url === url) { toast('Você já está na biblioteca da banda'); doSync(false); return true; }
+  if (SYNC.key && SYNC.key !== key && !confirm('Este convite é de OUTRA biblioteca da banda (outra chave).\n\nTrocar para ela? As cifras que já estão neste aparelho continuam aqui e passam a ir também para a biblioteca nova.')) return;
+  if (key !== SYNC.key) { SYNC.rev = 0; SYNC.dirty = true; }
+  SYNC.url = url; SYNC.key = key;
+  await setSetting('sync', SYNC);
+  if ($('#modalSettings').classList.contains('open')) {
+    $('#syncUrl').value = SYNC.url; $('#syncKey').value = SYNC.key;
+    setSyncStatus(syncStatusIdle()); renderInvite();
+  }
+  toast('Entrou na biblioteca da banda');
+  doSync(false);
+  return true;
+}
+window.addEventListener('hashchange', () => syncFromHash());
+/* convite colado nos Ajustes (o link inteiro; uma chave solta também serve) */
+$('#joinBtn').addEventListener('click', async () => {
+  const txt = $('#joinLink').value.trim();
+  if (!txt) return toast('Cole o link do convite que a banda mandou');
+  const i = txt.indexOf('#sync=');
+  if (await joinInvite(i >= 0 ? txt.slice(i + 1) : 'sync=' + encodeURIComponent(txt))) $('#joinLink').value = '';
+});
+$('#joinLink').addEventListener('keydown', e => { if (e.key === 'Enter') $('#joinBtn').click(); });
 
 /* Confere se o PC responde (GET /info, 4 s). Só informa: não bloqueia o "Criar link". */
 let pcCheckSeq = 0;
@@ -5398,6 +5542,7 @@ window.addEventListener('unhandledrejection', e => {
     showView('home');
     ensaioSchedule(5000); // retrato das playlists compartilhadas: vai uma vez ao abrir, se mudou
     await pcFromHash();
+    await syncFromHash();
   } catch (e) {
     // sem isto, falhar ao abrir o banco deixava a tela em branco, sem explicação
     document.body.innerHTML = `<div style="padding:40px;max-width:40em;margin:0 auto;font:16px/1.6 system-ui,sans-serif">
