@@ -303,6 +303,7 @@ main {
 .btn.subtle { background: var(--accent-soft); color: var(--accent); }
 .btn.danger { background: var(--danger-bg); color: var(--danger-ink); }
 .btn.sm { padding: 6px 12px; min-height: 36px; font-size: 13px; border-radius: 9px; }
+.btn[hidden] { display: none; } /* o display do .btn venceria o atributo hidden */
 input[type=text], input[type=search], textarea {
   width: 100%; padding: 12px 14px; border: 1px solid var(--border);
   border-radius: 11px; background: var(--surface); font-size: 16px;
@@ -1251,7 +1252,9 @@ html, body { overflow-x: hidden; max-width: 100%; }
       </div>
     </div>
   </div>
-  <div id="asscroll"><div id="asSongs" class="songlist"></div></div>
+  <div id="asscroll"><div id="asSongs" class="songlist"></div>
+    <div style="margin-top:28px;text-align:center"><button class="btn sm danger" id="asDelete">Apagar artista</button></div>
+  </div>
 </div>
 
 <div class="modal-bg" id="modalPlMenu">
@@ -1260,6 +1263,7 @@ html, body { overflow-x: hidden; max-width: 100%; }
     <div class="row">
       <button class="btn sm ghost" id="plDetailRen">Renomear</button>
       <button class="btn sm ghost" id="plDetailExport">Exportar</button>
+      <button class="btn sm ghost" id="plDetailBanda" hidden>Enviar para a banda</button>
       <button class="btn sm ghost" id="plDetailShare">Compartilhar ensaio</button>
       <button class="btn sm ghost" id="plDetailClearDone">Limpar marcações de ensaiada</button>
       <button class="btn sm danger" id="plDetailDel">Excluir</button>
@@ -1509,6 +1513,23 @@ html, body { overflow-x: hidden; max-width: 100%; }
         <button class="btn sm ghost" id="libBandaCopy">Copiar link</button>
       </div>
       <p class="muted" style="margin-top:8px">Para ter um ícone só da banda na Tela de Início: abra o link no <b>Safari</b> (iPhone/iPad) e toque em <b>Compartilhar → Adicionar à Tela de Início</b>; no Android, no <b>Chrome</b>, menu <b>⋮ → Instalar</b>. Ele aparece como <b>"Banda"</b>, com ícone laranja.</p>
+      <div id="bandaConn">
+        <label for="bandaConnLink">Enviar playlists para a banda</label>
+        <div id="bandaConnOff">
+          <p class="muted" style="margin-bottom:8px">Para enviar playlists daqui para a banda (botão <b>Enviar para a banda</b> nas opções da playlist), cole aqui o link do convite da banda (ou a chave).</p>
+          <div class="row">
+            <input type="text" id="bandaConnLink" placeholder="Cole o link do convite" autocomplete="off" style="flex:1;width:auto">
+            <button class="btn sm" id="bandaConnBtn">Conectar</button>
+          </div>
+          <button class="btn sm ghost" id="bandaConnLocal" style="margin-top:8px" hidden>Usar a chave da biblioteca da banda deste aparelho</button>
+          <p class="muted" style="margin-top:8px">A chave dá acesso total à biblioteca da banda (ver, editar e apagar) — trate como senha.</p>
+        </div>
+        <div id="bandaConnOn" hidden>
+          <p style="margin-bottom:8px;font-weight:600;color:var(--ok)">Conectado à biblioteca da banda ✓</p>
+          <p class="muted" style="margin-bottom:8px">Nas opções de uma playlist, <b>Enviar para a banda</b> manda a playlist com as cifras e os tons. A sincronização desta biblioteca continua separada.</p>
+          <button class="btn sm ghost" id="bandaConnOffBtn">Desconectar</button>
+        </div>
+      </div>
     </div>
 
     <div class="card">
@@ -2583,6 +2604,40 @@ function renderArtistScreen() {
   for (const s of songs) list.appendChild(songRow(s));
 }
 $('#asBack').addEventListener('click', closeArtistScreen);
+/* Apagar o artista inteiro: o mesmo que "Excluir" faz numa cifra (lápide para o sync, sai do
+ * banco e das playlists), em lote — uma transação e uma sincronização, não N. Vale para todas
+ * as cifras com a mesma chave de artista da tela (artistSlug, ou o nome normalizado), versões
+ * incluídas. Sem "Desfazer", como na cifra avulsa: por isso a confirmação traz os números. */
+async function deleteArtist(key) {
+  const songs = SONGS.filter(s => artistKey(s) === key);
+  if (!songs.length) return;
+  const nome = songs[0].artist;
+  const ids = new Set(songs.map(s => s.id));
+  const pls = PLAYLISTS.filter(p => p.songIds.some(id => ids.has(id)));
+  const n = songs.length;
+  const nomesPl = pls.length <= 3 ? ` (${pls.map(p => `"${p.name}"`).join(', ')})` : '';
+  const msg = `Apagar ${nome} e ${n === 1 ? 'a cifra dele' : `as ${n} cifras dele`}?`
+    + (pls.length ? `\n\n${n === 1 ? 'Ela sai' : 'Elas saem'} também de ${pls.length} ${plural(pls.length, 'playlist', 'playlists')}${nomesPl}.` : '')
+    + (BIBLIOTECA ? '\n\nNa biblioteca da banda, some para todos.' : (SYNC.key ? '\n\nSome também nos seus outros aparelhos sincronizados.' : ''));
+  if (!confirm(msg)) return;
+  const ts = now();
+  for (const id of ids) TOMBS[id] = ts;
+  await setSetting('tombstones', TOMBS);
+  markDirty('songs');
+  await dbWriteRaw('songs', [], [...ids]);
+  for (const p of pls) {
+    p.songIds = p.songIds.filter(id => !ids.has(id));
+    for (const f of ['keys', 'notes', 'singers', 'done']) if (p[f]) for (const id of ids) delete p[f][id];
+    p.updatedAt = ts;
+  }
+  await dbPutMany('playlists', pls);
+  await reloadCache();
+  rerenderLists();
+  closeArtistScreen();
+  showView('artists');
+  toast(`${nome} apagado (${n} ${plural(n, 'cifra', 'cifras')})`);
+}
+$('#asDelete').addEventListener('click', () => deleteArtist(artistScreenKey));
 
 /* ------------------------- visualizador ------------------------- */
 let vSongId = null;
@@ -4152,6 +4207,7 @@ $('#settingsBtn').addEventListener('click', () => {
   $('#syncAuto').checked = !!SYNC.auto;
   setSyncStatus(syncStatusIdle());
   renderInvite();
+  renderBandaConn();
   $('#modalSettings').classList.add('open');
 });
 $('#settingsClose').addEventListener('click', () => $('#modalSettings').classList.remove('open'));
@@ -5127,15 +5183,23 @@ async function syncFromHash() {
   history.replaceState(null, '', location.pathname + location.search); // a chave não fica na barra nem no histórico
   return joinInvite(hash);
 }
-/* "sync=<chave>&w=<url>" (hash do convite) → entra na biblioteca da banda */
-async function joinInvite(hash) {
+/* "sync=<chave>&w=<url>" (hash do convite) → { key, url } ou { erro } */
+function parseInvite(hash) {
   const p = new URLSearchParams(hash);
   const key = (p.get('sync') || '').trim(), w = (p.get('w') || '').trim().replace(/\/+$/, '');
-  if (!BIBLIOTECA) return toast('Esse link é o convite da biblioteca da banda — a sua biblioteca pessoal não mudou. Abra-o no app da banda (Ajustes › Biblioteca da banda).', 7000);
-  if (!SYNC_KEY_RE.test(key)) return toast('Convite inválido: a chave da banda veio incompleta — peça o link de novo', 5000);
+  if (!SYNC_KEY_RE.test(key)) return { erro: 'Convite inválido: a chave da banda veio incompleta — peça o link de novo' };
   // http só para teste no próprio computador (localhost)
-  if (w && !/^https:\/\//.test(w) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(w)) return toast('Convite inválido: endereço de sincronização estranho', 5000);
-  const url = w || SYNC_URL_DEFAULT;
+  if (w && !/^https:\/\//.test(w) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(w)) return { erro: 'Convite inválido: endereço de sincronização estranho' };
+  return { key, url: w || SYNC_URL_DEFAULT };
+}
+/* texto colado: o link inteiro do convite ou só a chave */
+const inviteHashFromText = txt => { const i = txt.indexOf('#sync='); return i >= 0 ? txt.slice(i + 1) : 'sync=' + encodeURIComponent(txt); };
+/* entra na biblioteca da banda (só no app da banda) */
+async function joinInvite(hash) {
+  if (!BIBLIOTECA) return toast('Esse link é o convite da biblioteca da banda — a sua biblioteca pessoal não mudou. Abra-o no app da banda (Ajustes › Biblioteca da banda).', 7000);
+  const inv = parseInvite(hash);
+  if (inv.erro) return toast(inv.erro, 5000);
+  const { key, url } = inv;
   if (SYNC.key === key && SYNC.url === url) { toast('Você já está na biblioteca da banda'); doSync(false); return true; }
   if (SYNC.key && SYNC.key !== key && !confirm('Este convite é de OUTRA biblioteca da banda (outra chave).\n\nTrocar para ela? As cifras que já estão neste aparelho continuam aqui e passam a ir também para a biblioteca nova.')) return;
   if (key !== SYNC.key) { SYNC.rev = 0; SYNC.dirty = true; }
@@ -5154,10 +5218,251 @@ window.addEventListener('hashchange', () => syncFromHash());
 $('#joinBtn').addEventListener('click', async () => {
   const txt = $('#joinLink').value.trim();
   if (!txt) return toast('Cole o link do convite que a banda mandou');
-  const i = txt.indexOf('#sync=');
-  if (await joinInvite(i >= 0 ? txt.slice(i + 1) : 'sync=' + encodeURIComponent(txt))) $('#joinLink').value = '';
+  if (await joinInvite(inviteHashFromText(txt))) $('#joinLink').value = '';
 });
 $('#joinLink').addEventListener('keydown', e => { if (e.key === 'Enter') $('#joinBtn').click(); });
+
+/* ------------------------- enviar playlist da pessoal para a banda ------------------------- */
+/* No iPhone cada app da Tela de Início tem armazenamento próprio: a pessoal não alcança o banco
+ * da banda. O envio vai pelo Worker de sync, com a chave da banda (BANDA_CONN, nos ajustes da
+ * pessoal — a SYNC pessoal não muda). Baixa a biblioteca da banda, acrescenta as cifras e a
+ * playlist e grava com X-Base-Rev; no 409 refaz sobre a versão nova. Nunca apaga nada lá. */
+let BANDA_CONN = null; // { url, key }
+let bandaSending = false;
+const bandaHeaders = c => ({ 'Authorization': 'Bearer ' + c.key, 'Content-Type': 'application/json' });
+/* GET da biblioteca da banda inteira → { data, rev } (data null = nada no servidor) */
+async function bandaFetch(c) {
+  const res = await fetch(`${c.url}/sync?since=-1`, { headers: bandaHeaders(c), signal: syncSignal() });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return readSyncBody(res, 0);
+}
+const bandaErrMsg = e => {
+  const m = e?.message || String(e);
+  if (/HTTP 401/.test(m)) return 'a chave da banda foi recusada pelo servidor — cole o convite de novo nos Ajustes';
+  if (/HTTP 404/.test(m)) return 'o endereço de sincronização da banda não respondeu (404) — cole o convite de novo';
+  if (/HTTP 413/.test(m)) return 'a biblioteca da banda passou do limite de sincronização';
+  if (/abort|timeout/i.test(m)) return 'tempo esgotado — a rede não respondeu';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'sem conexão com o servidor';
+  return m;
+};
+const singerNorm = n => norm(String(n || '').trim());
+/* Pura: biblioteca da banda (como veio do servidor) + playlist daqui → biblioteca nova + números.
+ * - cifra que já está na banda (mesmo id, ou mesma cifra do CifraClub: artista/música/versão)
+ *   não é copiada de novo: a playlist passa a apontar para a da banda;
+ * - cifra nova vai como está (tom/transpose incluídos), com updatedAt = agora;
+ * - vocalistas pelo NOME: o da playlist que não existe na banda é criado lá; os tons por
+ *   vocalista das cifras enviadas só preenchem o que falta (nunca trocam um tom da banda);
+ * - a playlist mantém o id daqui: reenviar substitui a da banda em vez de duplicar. Campos de
+ *   ensaio (share/done) daqui não vão; os da banda, se houver, ficam;
+ * - lápides só saem para os ids que estão sendo (re)enviados — nada é apagado. */
+function bandaPayload(remote, pl, ts) {
+  const r = remote && typeof remote === 'object' ? remote : {};
+  const tombs = { ...(r.tombstones && typeof r.tombstones === 'object' ? r.tombstones : {}) };
+  const songs = (Array.isArray(r.songs) ? r.songs : []).slice();
+  const pls = (Array.isArray(r.playlists) ? r.playlists : []).slice();
+  const singers = (Array.isArray(r.singers) ? r.singers : []).slice();
+  const valid = it => it && typeof it === 'object' && isStr(it.id) && it.id;
+  const idx = new Map(); songs.forEach((s, i) => { if (valid(s)) idx.set(s.id, i); });
+  const bySlug = new Map();
+  for (const s of songs) if (valid(s) && s.artistSlug && s.songSlug) bySlug.set(`${s.artistSlug}/${s.songSlug}/${s.versionSlug || ''}`, s.id);
+
+  // vocalistas: id daqui → id na banda (pelo nome); os da playlist que faltam são criados
+  const vByName = new Map();
+  for (const v of singers) if (valid(v) && isStr(v.name) && !(tombs[v.id] >= (v.updatedAt || v.createdAt || 0))) vByName.set(singerNorm(v.name), v.id);
+  const vMap = new Map(), novosV = [];
+  const mapSinger = (localId, criar) => {
+    if (vMap.has(localId)) return vMap.get(localId);
+    const v = SINGERS.find(x => x.id === localId); if (!v) return null;
+    let bid = vByName.get(singerNorm(v.name)) || null;
+    if (!bid && criar) {
+      bid = singers.some(x => valid(x) && x.id === v.id) ? uid() : v.id; // o mesmo id, se estiver livre
+      const nv = { id: bid, name: v.name, createdAt: ts, updatedAt: ts };
+      singers.push(nv); novosV.push(nv); vByName.set(singerNorm(v.name), bid);
+      delete tombs[bid];
+    }
+    if (bid) vMap.set(localId, bid);
+    return bid;
+  };
+  for (const vid of Object.values(pl.singers || {})) mapSinger(vid, true);
+
+  // cifras, na ordem da playlist
+  const idMap = new Map();
+  let novas = 0, voltas = 0, total = 0;
+  for (const id of [...new Set(pl.songIds)]) {
+    const loc = SONG_BY_ID.get(id); if (!loc) continue;
+    total++;
+    let bid = idx.has(id) ? id : null;
+    if (!bid && loc.artistSlug && loc.songSlug) bid = bySlug.get(`${loc.artistSlug}/${loc.songSlug}/${loc.versionSlug || ''}`) || null;
+    // tons por vocalista desta cifra, já com os ids da banda (só vocalistas que existem lá)
+    const keys = {};
+    for (const [vid, k] of Object.entries(loc.singerKeys || {})) { const b = mapSinger(vid, false); if (b) keys[b] = k; }
+    if (bid) {
+      idMap.set(id, bid);
+      const i = idx.get(bid), cur = songs[i];
+      const falta = Object.keys(keys).filter(b => !(cur.singerKeys && cur.singerKeys[b]));
+      if (falta.length) { // só acrescenta tom de vocalista que a banda ainda não tem
+        const sk = { ...(cur.singerKeys || {}) };
+        for (const b of falta) sk[b] = keys[b];
+        songs[i] = { ...cur, singerKeys: sk, updatedAt: ts };
+      }
+      continue;
+    }
+    const s = sanitizeSong(loc); if (!s) { total--; continue; }
+    delete s.singerKeys;
+    if (Object.keys(keys).length) s.singerKeys = keys;
+    s.favorite = false; // favorita é gosto pessoal
+    s.updatedAt = ts;
+    if (tombs[s.id]) voltas++; else novas++; // apagada na banda e enviada de novo: volta
+    delete tombs[s.id];
+    idx.set(s.id, songs.length); songs.push(s);
+    idMap.set(id, s.id);
+  }
+
+  // a playlist
+  const to = id => idMap.get(id);
+  const remap = obj => { const o = {}; for (const [id, v] of Object.entries(obj || {})) if (to(id)) o[to(id)] = v; return o; };
+  const out = {
+    id: pl.id, name: pl.name,
+    songIds: [...new Set(pl.songIds.map(to).filter(Boolean))],
+    createdAt: pl.createdAt || ts, updatedAt: ts,
+  };
+  const keysPl = remap(pl.keys), notes = remap(pl.notes), sing = {};
+  for (const [id, vid] of Object.entries(pl.singers || {})) if (to(id) && vMap.get(vid)) sing[to(id)] = vMap.get(vid);
+  if (Object.keys(keysPl).length) out.keys = keysPl;
+  if (Object.keys(notes).length) out.notes = notes;
+  if (Object.keys(sing).length) out.singers = sing;
+  const pi = pls.findIndex(p => valid(p) && p.id === pl.id);
+  if (pi >= 0) { // reenvio: o ensaio que a banda montou nessa playlist continua
+    const old = pls[pi];
+    if (old.share) out.share = old.share;
+    if (old.done && typeof old.done === 'object') {
+      const d = {}; for (const id of out.songIds) if (old.done[id]) d[id] = old.done[id];
+      if (Object.keys(d).length) out.done = d;
+    }
+    pls[pi] = out;
+  } else pls.push(out);
+  const recriada = pi < 0 && !!tombs[pl.id];
+  delete tombs[pl.id];
+
+  return {
+    data: { ...r, songs, playlists: pls, singers, tombstones: tombs },
+    total, novas, voltas, recriada, novosVocalistas: novosV.map(v => v.name), atualizada: pi >= 0,
+  };
+}
+async function sendPlaylistToBanda(plId) {
+  const pl = PLAYLISTS.find(p => p.id === plId); if (!pl) return;
+  if (!BANDA_CONN) {
+    $('#modalPlMenu').classList.remove('open');
+    openSettingsAt('#bandaConn');
+    return toast('Primeiro conecte esta biblioteca à da banda: cole o link do convite da banda aqui', 6000);
+  }
+  if (!navigator.onLine) return toast('Sem internet — o envio para a banda precisa de conexão', 4000);
+  if (bandaSending) return toast('Já enviando…');
+  bandaSending = true;
+  $('#plDetailBanda').disabled = true;
+  toast(`Enviando "${pl.name}" para a banda…`, 20000);
+  try {
+    let { data, rev } = await bandaFetch(BANDA_CONN);
+    if (!data) throw new Error('VAZIA');
+    for (let tent = 0; tent < 4; tent++) {
+      const ts = now();
+      const r = bandaPayload(data, pl, ts);
+      const res = await fetch(`${BANDA_CONN.url}/sync`, {
+        method: 'PUT', headers: { ...bandaHeaders(BANDA_CONN), 'X-Base-Rev': String(rev) },
+        body: JSON.stringify(r.data), signal: syncSignal(),
+      });
+      if (res.status === 409) { // alguém da banda gravou no meio: refaz sobre a versão nova
+        ({ data, rev } = await readSyncBody(res, rev));
+        if (!data) throw new Error('VAZIA');
+        continue;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      toast(`Playlist "${pl.name}" ${r.recriada ? 'recriada na' : 'enviada para a'} banda: ${r.total} ${plural(r.total, 'cifra', 'cifras')} (${r.novas} ${plural(r.novas, 'nova', 'novas')}`
+        + (r.voltas ? `, ${r.voltas} de volta — ${plural(r.voltas, 'tinha', 'tinham')} sido ${plural(r.voltas, 'apagada', 'apagadas')} na banda` : '') + ')'
+        + (r.novosVocalistas.length ? ` — ${plural(r.novosVocalistas.length, 'vocalista criado', 'vocalistas criados')}: ${r.novosVocalistas.join(', ')}` : ''), 6000);
+      return true;
+    }
+    throw new Error('a biblioteca da banda mudou várias vezes durante o envio — tente de novo');
+  } catch (e) {
+    toast(e.message === 'VAZIA'
+      ? 'Não há biblioteca da banda no servidor com essa chave — confira o convite (o app da banda precisa ter sincronizado ao menos uma vez)'
+      : 'Erro ao enviar para a banda: ' + bandaErrMsg(e), 6000);
+  } finally {
+    bandaSending = false;
+    $('#plDetailBanda').disabled = false;
+  }
+}
+$('#plDetailBanda').addEventListener('click', () => sendPlaylistToBanda(plDetailId));
+
+/* conexão (Ajustes da pessoal) */
+function openSettingsAt(sel) {
+  if (!$('#modalSettings').classList.contains('open')) $('#settingsBtn').click();
+  setTimeout(() => $(sel)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
+}
+function renderBandaConn() {
+  if (BIBLIOTECA) return;
+  $('#bandaConnOff').hidden = !!BANDA_CONN;
+  $('#bandaConnOn').hidden = !BANDA_CONN;
+  if (!BANDA_CONN) bandaLocalKey().then(k => { $('#bandaConnLocal').hidden = !k; }).catch(() => {});
+}
+/* Android/computador: o app da banda pode estar no MESMO armazenamento. Lê a chave dele sem
+ * criar o banco (só abre se já existir), sem pedir versão (sem upgrade, sem bloquear o outro
+ * app) e fecha na hora. No iPhone os apps não se enxergam e o botão nem aparece. */
+async function bandaLocalKey() {
+  if (!indexedDB.databases) return null;
+  const dbs = await indexedDB.databases();
+  if (!dbs.some(d => d.name === 'cifras-db-banda')) return null;
+  const db = await new Promise((ok, fail) => {
+    const rq = indexedDB.open('cifras-db-banda');
+    rq.onupgradeneeded = () => rq.transaction.abort(); // não devia acontecer: não cria nada
+    rq.onsuccess = () => ok(rq.result);
+    rq.onerror = () => fail(rq.error);
+  });
+  try {
+    if (!db.objectStoreNames.contains('settings')) return null;
+    const v = await new Promise((ok, fail) => {
+      const rq = db.transaction('settings', 'readonly').objectStore('settings').get('sync');
+      rq.onsuccess = () => ok(rq.result?.value);
+      rq.onerror = () => fail(rq.error);
+    });
+    return v && v.url && SYNC_KEY_RE.test(v.key || '') ? { url: v.url.replace(/\/+$/, ''), key: v.key } : null;
+  } finally { db.close(); }
+}
+async function bandaConnect(c) {
+  if (c.key === SYNC.key) return toast('Essa é a chave da sua biblioteca pessoal, não a da banda', 5000);
+  if (!navigator.onLine) return toast('Sem internet — conectar à banda precisa de conexão para conferir a chave', 4000);
+  toast('Conferindo a biblioteca da banda…', 10000);
+  try {
+    const { data } = await bandaFetch(c);
+    if (!data) return toast('Não há biblioteca da banda no servidor com essa chave — confira o convite (o app da banda precisa ter sincronizado ao menos uma vez)', 6000);
+  } catch (e) { return toast('Não deu para conectar: ' + bandaErrMsg(e), 6000); }
+  BANDA_CONN = { url: c.url, key: c.key };
+  await setSetting('bandaSync', BANDA_CONN);
+  $('#bandaConnLink').value = '';
+  renderBandaConn();
+  toast('Conectado à biblioteca da banda');
+  return true;
+}
+$('#bandaConnBtn').addEventListener('click', () => {
+  const txt = $('#bandaConnLink').value.trim();
+  if (!txt) return toast('Cole o link do convite da banda (ou a chave)');
+  const inv = parseInvite(inviteHashFromText(txt));
+  if (inv.erro) return toast(inv.erro, 5000);
+  bandaConnect(inv);
+});
+$('#bandaConnLink').addEventListener('keydown', e => { if (e.key === 'Enter') $('#bandaConnBtn').click(); });
+$('#bandaConnLocal').addEventListener('click', async () => {
+  const k = await bandaLocalKey().catch(() => null);
+  if (!k) return toast('A biblioteca da banda deste aparelho ainda não tem sincronização configurada', 5000);
+  bandaConnect(k);
+});
+$('#bandaConnOffBtn').addEventListener('click', async () => {
+  if (!confirm('Desconectar da biblioteca da banda? Nada é apagado — só deixa de dar para enviar playlists daqui até conectar de novo.')) return;
+  BANDA_CONN = null;
+  await setSetting('bandaSync', null);
+  renderBandaConn();
+});
+if (!BIBLIOTECA) $('#plDetailBanda').hidden = false;
 
 /* Confere se o PC responde (GET /info, 4 s). Só informa: não bloqueia o "Criar link". */
 let pcCheckSeq = 0;
@@ -5542,6 +5847,10 @@ window.addEventListener('unhandledrejection', e => {
     showView('home');
     ensaioSchedule(5000); // retrato das playlists compartilhadas: vai uma vez ao abrir, se mudou
     await pcFromHash();
+    if (!BIBLIOTECA) { // conexão com a banda para enviar playlists (só na pessoal)
+      const bc = await getSetting('bandaSync', null);
+      BANDA_CONN = bc && isStr(bc.url) && SYNC_KEY_RE.test(bc.key || '') ? { url: bc.url, key: bc.key } : null;
+    }
     await syncFromHash();
   } catch (e) {
     // sem isto, falhar ao abrir o banco deixava a tela em branco, sem explicação
