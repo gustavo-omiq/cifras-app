@@ -275,11 +275,15 @@ function userTook() {
 
 /* ---------- ao vivo ---------- */
 function onLive(l) {
-  const was = S.live.on;
+  const was = S.live.on, prevI = S.live.i;
   S.live = { on: !!l?.on, i: Math.max(0, parseInt(l?.i) || 0), end: !!l?.end, line: Math.max(0, parseInt(l?.line) || 0), frac: Math.min(1, Math.max(0, +l?.frac || 0)) };
   if (S.live.on && !was) S.follow = true; // cada ao vivo novo começa seguindo
+  // quem conduz trocou de música: todos vão junto, mesmo quem tinha soltado para rolar sozinho
+  // (o "Soltar" vale só dentro da música atual)
+  const jump = S.live.on && was && S.live.i !== prevI;
+  if (jump) S.follow = true;
   liveUI(); listLiveUI(); endUI();
-  if (S.live.on && S.follow) applyLive(false);
+  if (S.live.on && S.follow) applyLive(jump);
 }
 function applyLive(forceJump) {
   const L = S.live;
