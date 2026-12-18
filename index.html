@@ -2148,7 +2148,6 @@ function parseArtistPage(html, slug) {
 /* ------------------------- CifraClub: rede ------------------------- */
 const DEFAULT_PROXIES = [
   'https://cifras-sync.gutuler.workers.dev/proxy?url={url}', // Worker próprio (estável)
-  'https://proxy.cors.sh/{raw}',
   'https://api.allorigins.win/raw?url={url}',
   'https://api.codetabs.com/v1/proxy?quest={url}',
   'https://corsproxy.io/?url={url}',
@@ -2185,8 +2184,22 @@ async function fetchText(url, timeoutMs = 25000, signal) {
  * Orçamento total por música (budgetMs) para uma cifra ruim não travar o lote;
  * um 404 vindo do Worker próprio é definitivo (a página não existe) e
  * interrompe a cadeia; `signal` permite cancelar no meio do download. */
+/* O CifraClub (Akamai) às vezes recusa os pedidos automáticos: devolve 403 ao nosso Worker ou
+ * uma página "Access Denied" (errors.edgesuite.net) por um proxy público. Isso não é falha de
+ * uma música só — insistir em cada proxy e em cada música só gastava ~20 s por cifra. Então:
+ * desiste na hora com um erro próprio (code 'CC_BLOCKED') e os lotes param no primeiro. */
+const CC_BLOCK_MSG = 'O CifraClub recusou o acesso (bloqueio do próprio site). Tente de novo mais tarde.';
+/* depois de um bloqueio, por 10 min vai direto à fonte reserva (cifras.com.br): insistir no
+ * CifraClub a cada música só gastava tempo e ajudava a manter o bloqueio */
+let CC_DOWN_UNTIL = 0;
+const ccDown = () => Date.now() < CC_DOWN_UNTIL;
+const ccBlockedErr = () => { CC_DOWN_UNTIL = Date.now() + 10 * 60 * 1000; return Object.assign(new Error(CC_BLOCK_MSG), { code: 'CC_BLOCKED' }); };
+const isCcDenied = t => /<title>\s*Access Denied\s*<\/title>/i.test(t) && /edgesuite/i.test(t);
+const isCcBlocked = e => e?.code === 'CC_BLOCKED';
 async function fetchCifraClub(url, validate, { signal, budgetMs = 45000 } = {}) {
-  const attempts = ['{raw}', ...PROXIES];
+  // Não tenta mais o endereço direto: no navegador ele sempre falha (CORS), mas o pedido chega ao
+  // CifraClub saindo do IP de casa — em lote, isso ajudava a fazer o site bloquear o endereço.
+  const attempts = PROXIES;
   const t0 = Date.now();
   let lastErr = null;
   for (const tpl of attempts) {
@@ -2196,13 +2209,14 @@ async function fetchCifraClub(url, validate, { signal, budgetMs = 45000 } = {}) 
     const target = tpl.replace('{url}', encodeURIComponent(url)).replace('{raw}', url);
     try {
       const text = await fetchText(target, Math.min(20000, remaining), signal); // páginas novas têm ~500 KB
+      if (isCcDenied(text)) throw ccBlockedErr();
       if (validate && !validate(text)) throw new Error('resposta inválida');
-      if (tpl !== '{raw}') { // memoriza proxy que funcionou
-        PROXIES = [tpl, ...PROXIES.filter(p => p !== tpl)];
-      }
+      PROXIES = [tpl, ...PROXIES.filter(p => p !== tpl)]; // memoriza proxy que funcionou
       return text;
     } catch (e) {
       if (signal?.aborted) throw new Error('cancelado');
+      if (isCcBlocked(e)) throw e;
+      if (e.status === 403 && /^https:\/\/cifras-sync\./.test(target)) throw ccBlockedErr(); // o Worker repassa o 403 do CifraClub
       if (e.status === 404 && /^https:\/\/cifras-sync\./.test(target))
         throw new Error('Página não existe no CifraClub (404)');
       lastErr = netErr(e, target);
@@ -2214,6 +2228,132 @@ async function fetchCifraClub(url, validate, { signal, budgetMs = 45000 } = {}) 
  * versão alternativa (ex.: "simplificada") fica em /{artista}/{musica}/{versao}.html */
 const songUrl = (aSlug, sSlug, ver) => `https://www.cifraclub.com.br/${aSlug}/${sSlug}/${ver ? ver + '.html' : ''}`;
 const artistUrl = slug => `https://www.cifraclub.com.br/${slug}/musicas.html`;
+
+/* ------------------------- fonte reserva: cifras.com.br ------------------------- */
+/* Quando o CifraClub recusa (ou nenhum proxy responde), a MESMA slug é buscada no
+ * cifras.com.br, só pelo Worker próprio e só em dois tipos de página — /cifra/<artista>/<música>
+ * e /<artista> — respeitando o robots.txt deles (nada de /busca, /api, /imprimir, /tom-).
+ * Lá não há versões alternativas: só a principal. A cifra guarda source: 'cifras.com.br'
+ * (ausente = CifraClub); artistSlug/songSlug são os mesmos, então dedupe e lápides valem igual. */
+const RES_SRC = 'cifras.com.br';
+const resSongUrl = (a, s) => `https://www.cifras.com.br/cifra/${a}/${s}`;
+const resArtistUrl = a => `https://www.cifras.com.br/${a}`;
+const RES_BLOCK_MSG = 'O cifras.com.br (fonte reserva) também recusou o acesso. Tente de novo mais tarde.';
+const resBlockedErr = () => Object.assign(new Error(RES_BLOCK_MSG), { code: 'CC_BLOCKED', reserva: true });
+// página de desafio/robô. A página normal deles também carrega o script "challenge-platform"
+// do Cloudflare e cita "captcha": nada disso serve de sinal — só o título/widget do desafio.
+const isResChallenge = t => /<title>\s*(Just a moment|Access Denied|Attention Required|Um momento)/i.test(t) || /id=["']cf-chl-/i.test(t);
+async function fetchReserva(url, isGood, { signal } = {}) {
+  const target = DEFAULT_PROXIES[0].replace('{url}', encodeURIComponent(url)); // o Worker próprio
+  let text;
+  try { text = await fetchText(target, 20000, signal); }
+  catch (e) {
+    if (signal?.aborted) throw new Error('cancelado');
+    if (e.status === 403) throw resBlockedErr();
+    if (e.status === 404) throw Object.assign(new Error('não encontrada no cifras.com.br'), { code: 'RES_404' });
+    throw Object.assign(new Error('cifras.com.br não respondeu (' + netErr(e, target).message + ')'), { code: 'RES_NET' });
+  }
+  if (isResChallenge(text)) throw resBlockedErr();
+  // música inexistente pode cair em outra página do site (redirecionamento): conta como não achada
+  if (!isGood(text)) throw Object.assign(new Error('não encontrada no cifras.com.br'), { code: 'RES_404' });
+  return text;
+}
+/* CifraClub falhou de um jeito que a reserva pode resolver (bloqueio ou rede); 404 de lá e
+ * cancelamento não */
+const ccFallback = (e, opts = {}) => !opts.signal?.aborted && e?.message !== 'cancelado' && !/\(404\)/.test(e?.message || '');
+/* CifraClub recusou e a reserva nem respondeu: para o lote como bloqueio */
+const resUnreachable = e => Object.assign(new Error(`${CC_BLOCK_MSG} A fonte reserva (cifras.com.br) também não respondeu.`), { code: 'CC_BLOCKED', cause: e });
+
+/* <pre> do cifras.com.br: acordes em <span data-chord>, "Intro:" em <b> (texto, não acorde),
+ * tablaturas em <div class="tabs"> com um botão "Ocultar tablatura" e um .tab__content por
+ * bloco — viram linhas de tab comuns, como as do CifraClub */
+function resPreToTokens(node) {
+  let out = '';
+  for (const c of node.childNodes) {
+    if (c.nodeType === Node.TEXT_NODE) { out += c.nodeValue; continue; }
+    if (c.nodeType !== Node.ELEMENT_NODE) continue;
+    if (c.hasAttribute('data-chord')) out += CH_OPEN + (c.getAttribute('data-chord') || c.textContent).trim() + CH_CLOSE;
+    else if (c.tagName === 'BR') out += '\n';
+    else if (c.tagName === 'BUTTON' || c.tagName === 'IMG') continue;
+    else if (c.classList.contains('tabs')) {
+      const blocks = [...c.querySelectorAll('.tab__content')].map(b => b.textContent.replace(/^\n+|\s+$/g, ''));
+      if (blocks.length) out += (/\n[ \t]*$/.test(out) || !out ? '' : '\n') + blocks.join('\n\n') + '\n';
+    } else out += resPreToTokens(c);
+  }
+  return out;
+}
+function parseCifrasComHTML(html, aSlug, sSlug) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let title = '', artist = '';
+  for (const sc of doc.querySelectorAll('script[type="application/ld+json"]')) {
+    try {
+      const j = JSON.parse(sc.textContent);
+      if (j?.['@type'] === 'MusicComposition') {
+        title = String(j.name || '').trim();
+        artist = String(j.recordedAs?.byArtist?.name || j.byArtist?.name || '').trim();
+      }
+    } catch {}
+  }
+  const tm = /^(.+?) - (.+?) \| CIFRAS\s*$/i.exec((doc.title || '').trim()); // "Música - Artista | CIFRAS"
+  title = title || tm?.[1] || 'Sem título';
+  artist = artist || tm?.[2] || 'Desconhecido';
+  const pre = doc.querySelector('song-chord pre') || doc.querySelector('pre');
+  if (!pre) throw new Error('Página do cifras.com.br sem cifra');
+  const content = resPreToTokens(pre).replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '')
+    .replace(/^\n+/, '').replace(/\n{4,}/g, '\n\n\n').replace(/\s+$/, '');
+  if (content.indexOf(CH_OPEN) === -1) throw new Error('A página do cifras.com.br não tem acordes (só letra?)');
+  // tom e capotraste vêm na configuração da página (CHORDS_KEY e EASY.capo)
+  let key = /CHORDS_KEY:\s*["']([A-G][#b]?m?)["']/.exec(html)?.[1] || '';
+  if (!key) { const first = TOKEN_RE.exec(content); TOKEN_RE.lastIndex = 0; if (first) key = keyFromChord(first[1]); }
+  const cp = +(/EASY:\s*\{[^{}]*"capo":(\d+)/.exec(html)?.[1] || 0);
+  return { title, artist, originalKey: key || 'C', capo: cp > 0 && cp < 12 ? `Capotraste na ${cp}ª casa` : '',
+    content, artistSlug: aSlug, songSlug: sSlug, versions: [], activeVersion: null, source: RES_SRC };
+}
+function parseCifrasComArtist(html, slug) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const artistName = (doc.querySelector('h1.artist-name')?.textContent || doc.querySelector('h1')?.textContent || slug).trim();
+  const re = new RegExp(`^(?:https://www\\.cifras\\.com\\.br)?/cifra/${slug.replace(/[^a-z0-9-]/g, '')}/([a-z0-9-]+)/?$`);
+  const seen = new Set(), songs = [];
+  for (const a of doc.querySelectorAll('a.song-title[href]')) {
+    const m = re.exec((a.getAttribute('href') || '').split(/[?#]/)[0]);
+    // "-ver-2" é outra versão da mesma música lá; o app só traz a principal
+    if (!m || /-ver-\d+$/.test(m[1]) || seen.has(m[1])) continue;
+    seen.add(m[1]);
+    const title = (a.textContent || '').trim();
+    if (title) songs.push({ title, artistSlug: slug, songSlug: m[1] });
+  }
+  return { artistName, songs };
+}
+const resSongOk = t => /<pre[\s>]/i.test(t) && /data-chord=/.test(t);
+async function importReserva(aSlug, sSlug, opts = {}, ccErr = null) {
+  let html;
+  try { html = await fetchReserva(resSongUrl(aSlug, sSlug), resSongOk, opts); }
+  catch (e) {
+    if (e.code === 'RES_NET' && (isCcBlocked(ccErr) || ccDown())) throw resUnreachable(e);
+    throw e;
+  }
+  const res = await saveSong(parseCifrasComHTML(html, aSlug, sSlug));
+  res.versions = []; res.versionFails = []; res.reserva = true;
+  return res;
+}
+/* lista de músicas do artista: CifraClub; se ele recusar/falhar, cifras.com.br */
+async function fetchArtistSongs(slug, opts = {}) {
+  let ccErr = null;
+  if (!ccDown()) {
+    try {
+      const html = await fetchCifraClub(artistUrl(slug), t => t.includes(`/${slug}/`), opts);
+      return { ...parseArtistPage(html, slug), source: '' };
+    } catch (e) { if (!ccFallback(e, opts)) throw e; ccErr = e; }
+  }
+  let html;
+  try { html = await fetchReserva(resArtistUrl(slug), t => t.includes(`/cifra/${slug}/`), opts); }
+  catch (e) {
+    if (e.code === 'RES_404') throw new Error('artista não encontrado no CifraClub nem no cifras.com.br');
+    if (e.code === 'RES_NET' && (isCcBlocked(ccErr) || ccDown())) throw resUnreachable(e);
+    throw e;
+  }
+  return { ...parseCifrasComArtist(html, slug), source: RES_SRC };
+}
 
 /* busca (API pública do CifraClub, com CORS liberado — funciona sem proxy) */
 async function ccSearch(q) {
@@ -2252,6 +2392,7 @@ async function saveSong(parsed) {
       artistSlug: parsed.artistSlug || existing.artistSlug || '', songSlug: parsed.songSlug || existing.songSlug || '',
       ...(parsed.versionSlug ? { versionSlug: parsed.versionSlug, versionName: parsed.versionName || parsed.versionSlug } : {}),
       updatedAt: ts };
+    if (parsed.source) song.source = parsed.source; else delete song.source;
     await dbPut('songs', song);
     upsertSong(song);
     return { song, updated: true, kept: true };
@@ -2270,6 +2411,7 @@ async function saveSong(parsed) {
     transpose: existing ? (existing.transpose || 0) : 0,
     favorite: existing ? !!existing.favorite : false,
     ...(existing?.hideTabs ? { hideTabs: true } : {}),
+    ...(parsed.source ? { source: parsed.source } : {}), // fonte reserva; ausente = CifraClub
     content: parsed.content,
     createdAt: existing ? existing.createdAt : ts,
     updatedAt: ts,
@@ -2810,7 +2952,7 @@ function renderViewer() {
     ? vers.map(v => `<button class="chip${v.id === s.id ? ' active' : ''}" data-ver="${escHtml(v.id)}" aria-pressed="${v.id === s.id}">${escHtml(v.versionName || 'Principal')}</button>`).join('')
     : '';
   $('#vTitle').textContent = vers.length > 1 ? baseTitle(s) : s.title;
-  $('#vArtist').textContent = s.artist;
+  $('#vArtist').textContent = s.artist + (s.source === RES_SRC ? ' · via cifras.com.br' : ''); // selo da fonte reserva
   // aberto por playlist: o tom segue a precedência de plKeyInfo (pl.keys > vocalista > música)
   const pl0 = vContext && PLAYLISTS.find(p => p.id === vContext.playlistId);
   const info = viewerKeyInfo(s, pl0);
@@ -3795,10 +3937,12 @@ $('#plPickCreate').addEventListener('click', async () => {
 });
 
 /* ------------------------- importação ------------------------- */
-/* Fila de jobs paralelos: cada artista importado vira um card com progresso
- * próprio; no máximo 3 downloads simultâneos no total (educação com o servidor). */
+/* Fila de jobs: cada artista importado vira um card com progresso próprio; um download
+ * por vez no total e 2,5 s entre músicas (gentileza com os sites; o CifraClub passou a
+ * bloquear acesso em rajada). */
 const importJobs = new Map(); // id → job
-let dlSlots = 3;
+let dlSlots = 1;
+const LOTE_PAUSA = 2500; // ms entre músicas nos lotes (fila, Atualizar, Procurar novas)
 const dlWaiters = [];
 async function acquireSlot() {
   if (dlSlots > 0) { dlSlots--; return; }
@@ -3830,13 +3974,16 @@ async function runImportJob(job) {
       const r = await importOneSong(s.artistSlug, s.songSlug, { signal: job.ctl.signal, version: s.versionSlug, versionName: s.versionName });
       job.ok++;
       job.extra += r.versions.length;
+      if (r.reserva) job.reserva = (job.reserva || 0) + 1;
       // versão que falhou conta como falha própria ("Música (Versão)") e pode ser refeita sozinha
       for (const vf of r.versionFails) { job.fail++; job.failed.push(vf.title); job.failedSongs.push(vf); }
     } catch (e) {
+      if (isCcBlocked(e) && !job.blocked) { job.blocked = e.message; job.ctl.abort(); } // o resto do lote fica para "Tentar de novo"
       if (job.ctl.signal.aborted) { job.skipped++; job.failedSongs.push(s); }
       else { job.fail++; job.failed.push(s.title); job.failedSongs.push(s); }
     } finally {
       job.done++;
+      if (job.done < job.songs.length && !job.ctl.signal.aborted) await sleep(LOTE_PAUSA);
       releaseSlot();
       renderImportJobs();
     }
@@ -3847,10 +3994,12 @@ async function runImportJob(job) {
   rerenderLists();
   toast(`${job.name}: ${job.ok} ${plural(job.ok, 'cifra importada', 'cifras importadas')}`
     + (job.extra ? ` (+${job.extra} ${plural(job.extra, 'versão', 'versões')})` : '')
+    + (job.reserva ? ` — ${job.reserva === job.ok ? (job.ok === 1 ? 'importada' : 'todas importadas') : job.reserva} do cifras.com.br` : '')
     + (job.fail ? `, ${job.fail} ${plural(job.fail, 'falhou', 'falharam')}` : '')
-    + (job.cancelled ? ` (cancelado, ${job.skipped} restantes)` : ''));
-  // some sozinho se deu tudo certo; com falhas ou cancelado fica na tela até fechar (dá pra tentar de novo)
-  if (!job.fail && !job.cancelled) setTimeout(() => { importJobs.delete(job.id); renderImportJobs(); }, 6000);
+    + (job.blocked ? ` — parado: ${job.blocked.replace(/\.? Tente de novo mais tarde\.?$/, '')} (${job.skipped} ${plural(job.skipped, 'ficou', 'ficaram')} para "Tentar de novo" mais tarde)`
+      : job.cancelled ? ` (cancelado, ${job.skipped} restantes)` : ''), job.blocked ? 7000 : undefined);
+  // some sozinho se deu tudo certo; com falhas, cancelado ou bloqueado fica na tela até fechar (dá pra tentar de novo)
+  if (!job.fail && !job.cancelled && !job.blocked) setTimeout(() => { importJobs.delete(job.id); renderImportJobs(); }, 6000);
 }
 function jobStatusText(job) {
   const extra = job.extra ? ` (+${job.extra} ${plural(job.extra, 'versão', 'versões')})` : '';
@@ -3930,7 +4079,14 @@ function importOneSong(aSlug, sSlug, opts = {}) {
   return p;
 }
 async function importOneSongRaw(aSlug, sSlug, opts = {}) {
-  const html = await fetchCifraClub(songUrl(aSlug, sSlug, opts.version), looksLikeCifra, opts);
+  // cifra que veio do cifras.com.br atualiza direto lá; com o CifraClub recusando há pouco também
+  if (!opts.version && (opts.source === RES_SRC || ccDown())) return importReserva(aSlug, sSlug, opts);
+  let html;
+  try { html = await fetchCifraClub(songUrl(aSlug, sSlug, opts.version), looksLikeCifra, opts); }
+  catch (e) {
+    if (opts.version || !ccFallback(e, opts)) throw e; // versões alternativas só existem no CifraClub
+    return importReserva(aSlug, sSlug, opts, e);
+  }
   const parsed = parseCifraHTML(html, `https://www.cifraclub.com.br/${aSlug}/${sSlug}/`);
   if (opts.version) {
     parsed.versionSlug = opts.version;
@@ -3949,6 +4105,7 @@ async function importOneSongRaw(aSlug, sSlug, opts = {}) {
         res.versions.push(r.song);
       } catch (e) {
         if (opts.signal?.aborted) break;
+        if (isCcBlocked(e)) throw e;
         res.versionFails.push({ title: `${parsed.title} (${v.name})`, artistSlug: aSlug, songSlug: sSlug, versionSlug: v.slug, versionName: v.name, error: e.message });
       }
     }
@@ -3991,7 +4148,8 @@ async function doCcSearch() {
           const res = await importOneSong(r.artistSlug, r.songSlug);
           cacheArtistImage(r.artistSlug, r.img); // foto do artista p/ uso offline
           const nv = res.versions.length;
-          toast(`${res.updated ? 'Atualizada' : 'Importada'}: ${res.song.title}${nv ? ` (+${nv} ${plural(nv, 'versão', 'versões')})` : ''}`);
+          toast(`${res.updated ? 'Atualizada' : 'Importada'}: ${res.song.title}${nv ? ` (+${nv} ${plural(nv, 'versão', 'versões')})` : ''}`
+            + (res.reserva ? ` — ${res.updated ? 'atualizada' : 'importada'} do cifras.com.br (o CifraClub não respondeu)` : ''), res.reserva ? 4500 : undefined);
           renderRecentImports();
         } catch (err) { toast('Erro: ' + err.message, 4000); }
         el.style.opacity = 1;
@@ -4013,10 +4171,10 @@ async function loadArtistPanel(slug, name) {
   panel.scrollIntoView({ behavior: 'smooth' });
   lookupArtistImage(slug, name || slug); // melhor esforço, em paralelo
   try {
-    const html = await fetchCifraClub(artistUrl(slug), t => t.includes(`/${slug}/`));
-    const { artistName, songs } = parseArtistPage(html, slug);
+    const { artistName, songs, source } = await fetchArtistSongs(slug);
     artistPanelSongs = songs;
     $('#artistPanelTitle').textContent = `Músicas de ${artistName} (${songs.length})`;
+    if (source) toast('O CifraClub não respondeu: lista do cifras.com.br (fonte reserva)', 4500);
     const box = $('#artistSongs');
     songs.forEach((s, i) => {
       const inLib = SONGS.some(x => x.artistSlug === s.artistSlug && x.songSlug === s.songSlug);
@@ -4062,7 +4220,8 @@ $('#urlImportBtn').addEventListener('click', async () => {
     const { song, updated } = res;
     lookupArtistImage(m[1], song.artist); // foto do artista, melhor esforço
     const nv = res.versions.length;
-    toast(`${updated ? 'Atualizada' : 'Importada'}: ${song.title}${nv ? ` (+${nv} ${plural(nv, 'versão', 'versões')})` : ''}`);
+    toast(`${updated ? 'Atualizada' : 'Importada'}: ${song.title}${nv ? ` (+${nv} ${plural(nv, 'versão', 'versões')})` : ''}`
+      + (res.reserva ? ` — ${updated ? 'atualizada' : 'importada'} do cifras.com.br (o CifraClub não respondeu)` : ''), res.reserva ? 4500 : undefined);
     $('#urlInput').value = '';
     renderRecentImports();
   } catch (err) { toast('Erro: ' + err.message, 4000); }
@@ -4304,6 +4463,7 @@ function sanitizeSong(raw) {
   };
   if (isStr(raw.versionSlug) && raw.versionSlug) { s.versionSlug = raw.versionSlug; s.versionName = isStr(raw.versionName) && raw.versionName ? raw.versionName : raw.versionSlug; }
   if (raw.hideTabs) s.hideTabs = true;
+  if (raw.source === 'cifras.com.br') s.source = raw.source; // fonte reserva; ausente = CifraClub
   if (numOr(raw.edited, 0)) s.edited = raw.edited;
   // tons por vocalista: { singerId: 'A' } — só tons com cara de tom (raiz A–G)
   if (raw.singerKeys && typeof raw.singerKeys === 'object') {
@@ -4457,23 +4617,29 @@ $('#updateAllBtn').addEventListener('click', async () => {
   updateAllRunning = true; updateAllCancel = false;
   const ctl = updateAllCtl = new AbortController();
   btn.textContent = 'Cancelar atualização';
-  let ok = 0;
+  let ok = 0, blocked = '', reserva = 0;
   const failed = [];
   for (let i = 0; i < targets.length; i++) {
     if (updateAllCancel) break;
     const s = targets[i];
     status.textContent = `${i + 1}/${targets.length}: ${s.title}`;
-    try { await importOneSong(s.artistSlug, s.songSlug, { version: s.versionSlug, versionName: s.versionName, signal: ctl.signal }); ok++; }
-    catch (e) { if (updateAllCancel) break; failed.push(s.title); }
-    await sleep(700); // gentileza com o servidor
+    try {
+      const r = await importOneSong(s.artistSlug, s.songSlug, { version: s.versionSlug, versionName: s.versionName, source: s.source, signal: ctl.signal });
+      ok++; if (r.reserva) reserva++;
+    }
+    catch (e) { if (updateAllCancel) break; if (isCcBlocked(e)) { blocked = e.message; break; } failed.push(s.title); }
+    if (i < targets.length - 1) await sleep(LOTE_PAUSA); // gentileza com os sites
   }
   await reloadCache();
   status.textContent = `Concluído: ${ok} atualizadas`
+    + (reserva ? ` (${reserva} pelo cifras.com.br)` : '')
     + (edited ? `, ${edited} ${plural(edited, 'editada mantida', 'editadas mantidas')}` : '')
     + (failed.length ? `, ${failed.length} falharam: ${failed.slice(0, 8).join(', ')}${failed.length > 8 ? '…' : ''}` : '')
-    + (updateAllCancel ? ' (cancelado)' : '');
+    + (updateAllCancel ? ' (cancelado)' : '')
+    + (blocked ? ` — parado: ${blocked} As cifras que você já tem não foram alteradas.` : '');
+  if (blocked) toast(blocked, 6000);
   btn.textContent = 'Atualizar cifras do CifraClub';
-  const cancelled = updateAllCancel;
+  const cancelled = updateAllCancel || blocked;
   updateAllRunning = false; updateAllCtl = null;
   rerenderLists();
   if (UPDATE_ALSO_NEW && !cancelled) scanNewSongs(); // caixinha: emenda a busca de músicas novas
@@ -4499,8 +4665,7 @@ function ccTomb(songs, ts = now()) {
   }
 }
 async function findNewSongs(slug, opts = {}) {
-  const html = await fetchCifraClub(artistUrl(slug), t => t.includes(`/${slug}/`), opts);
-  const { songs } = parseArtistPage(html, slug);
+  const { songs } = await fetchArtistSongs(slug, opts);
   const have = new Set(SONGS.filter(s => s.artistSlug === slug).map(s => s.songSlug));
   return songs.filter(s => !have.has(s.songSlug) && !TOMBS[ccTombKey(slug, s.songSlug)]);
 }
@@ -4525,8 +4690,12 @@ async function scanNewSongs() {
       try {
         const songs = await findNewSongs(slug, { signal: ctl.signal });
         if (songs.length) found.push({ slug, name, songs });
-      } catch { if (NEWS.cancel) break; failed.push(name); }
-      if (k < artists.size) await sleep(700); // gentileza com o servidor
+      } catch (e) {
+        if (NEWS.cancel) break;
+        if (isCcBlocked(e)) { status.textContent = `Busca parada: ${e.message}`; toast(e.message, 6000); return; }
+        failed.push(name);
+      }
+      if (k < artists.size) await sleep(LOTE_PAUSA); // gentileza com os sites
     }
     const falhas = failed.length ? ` Não consegui ver ${failed.length} ${plural(failed.length, 'artista', 'artistas')}: ${failed.slice(0, 8).join(', ')}${failed.length > 8 ? '…' : ''}.` : '';
     if (NEWS.cancel) { status.textContent = `Busca cancelada (${k - 1} de ${artists.size} artistas vistos) — nada foi importado.`; return; }
@@ -4539,23 +4708,25 @@ async function scanNewSongs() {
       return;
     }
     const todas = found.flatMap(a => a.songs);
-    let ok = 0, extra = 0, i = 0;
+    let ok = 0, extra = 0, i = 0, blocked = '', reserva = 0;
     const failedSongs = [];
     for (const s of todas) {
       if (NEWS.cancel) break;
       status.textContent = `Importando ${++i}/${todas.length}: ${s.title}`;
       try {
         const r = await importOneSong(s.artistSlug, s.songSlug, { signal: ctl.signal });
-        ok++; extra += r.versions.length;
-      } catch { if (NEWS.cancel) break; failedSongs.push(s.title); }
-      if (i < todas.length) await sleep(700);
+        ok++; extra += r.versions.length; if (r.reserva) reserva++;
+      } catch (e) { if (NEWS.cancel) break; if (isCcBlocked(e)) { blocked = e.message; break; } failedSongs.push(s.title); }
+      if (i < todas.length) await sleep(LOTE_PAUSA);
     }
     await reloadCache();
     rerenderLists();
     const resumo = `${ok} ${plural(ok, 'música nova importada', 'músicas novas importadas')}`
       + (extra ? ` (+${extra} ${plural(extra, 'versão', 'versões')})` : '')
+      + (reserva ? ` (${reserva} do cifras.com.br)` : '')
       + (failedSongs.length ? `, ${failedSongs.length} ${plural(failedSongs.length, 'falhou', 'falharam')}: ${failedSongs.slice(0, 8).join(', ')}${failedSongs.length > 8 ? '…' : ''}` : '')
-      + (NEWS.cancel ? ` (cancelado, ${todas.length - ok - failedSongs.length} restantes)` : '');
+      + (NEWS.cancel ? ` (cancelado, ${todas.length - ok - failedSongs.length} restantes)` : '')
+      + (blocked ? ` — parado: ${blocked}` : '');
     status.textContent = `Concluído: ${resumo}.${falhas}`;
     toast(resumo, 4000);
   } finally {

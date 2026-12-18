@@ -46,7 +46,12 @@ export { Ensaio }; // a classe do Durable Object precisa sair do módulo princip
 const KEY_MIN_LEN = 16;
 const CHUNK_BYTES = 10 * 1024 * 1024; // por pedaço, sob o limite de 25 MB por valor do KV
 const MAX_CHUNKS = 40;                // teto de segurança (~400 MB comprimidos)
-const PROXY_OK = /^https:\/\/(www\.)?cifraclub\.com\.br\//;
+/* Sites permitidos no /proxy. cifras.com.br (fonte reserva quando o CifraClub recusa): só as
+ * páginas de cifra (/cifra/artista/musica) e de artista (/artista), sem query — respeita o
+ * robots.txt deles, que veta a robôs /busca, /api, /imprimir, /pdf, /tom-, /perfil, /contribuir. */
+const CIFRAS_PATH_OK = /^https:\/\/www\.cifras\.com\.br\/(cifra\/[a-z0-9-]+\/[a-z0-9-]+|[a-z0-9-]+)\/?$/;
+const CIFRAS_RESERVED = /^https:\/\/www\.cifras\.com\.br\/(busca|api|perfil|contribuir|letra|index\.php)(\/|$)/;
+const PROXY_OK = { test: u => /^https:\/\/(www\.)?cifraclub\.com\.br\//.test(u) || (CIFRAS_PATH_OK.test(u) && !CIFRAS_RESERVED.test(u)) };
 
 // Pages do app, desenvolvimento local e file:// (leitores de HTML mandam Origin: null)
 const okOrigin = origin => /^https:\/\/gustavo-omiq\.github\.io$/.test(origin)
@@ -267,7 +272,9 @@ async function handleProxy(req, url, cors) {
   const opts = {
     headers: { 'User-Agent': req.headers.get('User-Agent') || 'Mozilla/5.0' },
     redirect: 'manual', // só seguimos redirecionamento que continue dentro do CifraClub
-    cf: { cacheTtl: 3600, cacheEverything: true }, // a mesma cifra pedida de novo não bate no site
+    // a mesma cifra pedida de novo não bate no site; recusa (403) e erro não ficam em cache,
+    // senão um bloqueio passageiro continuava valendo por 1 h depois de liberado
+    cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 3600, '300-599': 0 } },
   };
   let cur = target;
   let r = await fetch(cur, opts);
